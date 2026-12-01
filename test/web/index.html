@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unkernel sin JSPI</title>
+<style>
+	:root { color-scheme: dark; }
+	body { background: #000; color: #ddd; font: 14px/1.4 ui-monospace, Consolas, monospace; margin: 0; padding: 12px; }
+	pre { white-space: pre-wrap; word-break: break-all; margin: 0 0 12px; }
+	#log { color: #8ab4f8; }
+</style>
+</head>
+<body>
+<pre id="log"></pre>
+<pre id="out"></pre>
+<script type="module">
+// Boots Alpine with the JSPI polyfill and the transformed kernel. Query: ?force (polyfill even with
+// native JSPI), ?jit, ?memory=MiB, ?cmd=... Every line also goes to the console as "[page] ...",
+// which test/boot-chromium.mjs reads.
+import { installJspiPolyfill, stats } from "/src/jspi-polyfill.mjs";
+
+const q = new URLSearchParams(location.search);
+const logEl = document.getElementById("log");
+const outEl = document.getElementById("out");
+const t0 = performance.now();
+const ms = () => `${(performance.now() - t0).toFixed(0)} ms`;
+function log(s) {
+	logEl.textContent += s + "\n";
+	console.log("[page] " + s);
+}
+
+log(navigator.userAgent);
+log(`JSPI: ${installJspiPolyfill({ force: q.has("force") })}`);
+log(`SharedArrayBuffer: ${typeof SharedArrayBuffer}, crossOriginIsolated: ${self.crossOriginIsolated}`);
+try {
+	const { createKernel } = await import("/node_modules/unkernel/dist/web.mjs");
+	log(`${ms()} SDK loaded`);
+	const kernel = await WebAssembly.compileStreaming(fetch("/build/unkernel-asyncify.wasm"));
+	log(`${ms()} kernel compiled`);
+	const vm = await createKernel({
+		kernel,
+		distro: new URL("/distro/alpine.erofs", location.href).href,
+		jit: q.has("jit"),
+		memoryMiB: Number(q.get("memory") ?? 512),
+		onProgress: (p) => log(`${ms()} stage ${p.stage}`),
+	});
+	log(`${ms()} createKernel returned`);
+	const dec = new TextDecoder();
+	let text = "";
+	let okAt = 0;
+	vm.onOutput((bytes) => {
+		const s = dec.decode(bytes, { stream: true });
+		text += s;
+		outEl.textContent += s;
+		for (const line of s.split(/\r?\n/)) if (line.trim()) console.log("[out] " + line);
+		if (!okAt && /UNKERNEL-TIZEN-OK\r?\n/.test(text)) okAt = performance.now() - t0;
+	});
+	vm.write((q.get("cmd") ?? "uname -a; head -2 /proc/meminfo; cat /etc/alpine-release; echo UNKERNEL-TIZEN-OK; poweroff") + "\n");
+	const exit = await vm.exited;
+	log(`${ms()} exited ${JSON.stringify({ code: exit.code, kind: exit.kind, reason: exit.reason })}`);
+	log(`commands done at ${okAt.toFixed(0)} ms; polyfill ${JSON.stringify(stats)}`);
+	log(okAt ? "RESULT OK" : "RESULT FAIL");
+} catch (e) {
+	// One line per message: test/boot-chromium.mjs reads the console line by line.
+	log(`ERROR ${e && e.name}: ${e && e.message}`);
+	for (const line of String((e && e.stack) || "").split("\n").slice(1, 12)) log(`  ${line.trim()}`);
+	if (e && e.cause) log(`  cause: ${e.cause && e.cause.stack ? e.cause.stack.split("\n").slice(0, 6).join(" | ") : e.cause}`);
+	log("RESULT FAIL");
+}
+</script>
+</body>
+</html>

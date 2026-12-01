@@ -1,0 +1,39 @@
+{
+  "name": "unkernel-tizen",
+  "version": "0.5.2",
+  "private": true,
+  "description": "unkernel (Linux on WebAssembly) on engines without JSPI, such as Samsung Tizen TVs, through Asyncify",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "transform": "node scripts/transform.mjs",
+    "boot": "node test/boot-node.mjs",
+    "node18": "build\\node18\\node.exe test/boot-node.mjs --timeout=100",
+    "wisp": "node scripts/wisp-server.mjs",
+    "wgt": "node scripts/build-wgt.mjs",
+    "shard": "node scripts/pack-shard.mjs",
+    "node18:net": "build\\node18\\node.exe test/boot-node.mjs --timeout=100 --net=direct --jit --memory=192 --cmd=\"wget -qO- http://example.com | head -c 120; echo; wget -qO- http://192.168.1.1 2>&1 | head -c 120; echo; echo UNKERNEL-TIZEN-OK; poweroff\"",
+    "build:service": "node scripts/build-service.mjs",
+    "test:service": "node test/service-node.mjs",
+    "node18:service": "build\\node18\\node.exe test/service-node.mjs --net",
+    "chrome:service": "node test/boot-chromium.mjs --file --service --timeout=180 --path=build/wgt/index.html?autotest"
+  },
+  "dependencies": {
+    "@mercuryworkshop/wisp-js": "0.5.4",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/addon-serialize": "0.13.0",
+    "@xterm/headless": "5.5.0",
+    "@xterm/xterm": "5.5.0",
+    "unkernel": "0.3.0-261130-3ef745b"
+  },
+  "devDependencies": {
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "acorn": "8.19.0",
+    "binaryen": "132.0.0",
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
