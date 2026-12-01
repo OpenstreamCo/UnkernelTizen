@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://unkernel-tizen.local/Unkernel"
+        version="@VERSION@"
+        viewmodes="maximized">
+    <tizen:application id="UnkernlTV1.Unkernel"
+                       package="UnkernlTV1"
+                       required_version="5.5"/>
+    <content src="index.html"/>
+    <icon src="icon.png"/>
+    <name>Unkernel</name>
+    <feature name="http://tizen.org/feature/web.service"/>
+    <access origin="*" subdomains="true"/>
+    <!-- Tizen's access policy does not let the wildcard reach the TV's own loopback, so the
+         service's port is named (Vetro's own app does the same). On the TVs tried, the app still
+         reaches it only on the TV's LAN address. -->
+    <access origin="ws://127.0.0.1:8791" subdomains="false"/>
+    <access origin="http://127.0.0.1:8791" subdomains="false"/>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:profile name="tv-samsung"/>
+    <tizen:setting screen-orientation="landscape"
+                   context-menu="disable"
+                   background-support="disable"
+                   encryption="disable"
+                   install-location="auto"
+                   hwkey-event="enable"/>
+    <!-- Linux runs here, in the background, whether the app is open or not. -->
+    <tizen:service id="UnkernlTV1.Service" auto-restart="true" on-boot="true">
+        <tizen:content src="service/main.js"/>
+        <tizen:name>UnkernelService</tizen:name>
+        <tizen:description>Linux (unkernel) in the background for the Unkernel app.</tizen:description>
+    </tizen:service>
+</widget>

@@ -1,0 +1,13 @@
+{
+  "id": "unkernel-net",
+  "name": "Unkernel network",
+  "version": "0.3.1",
+  "apiVersion": 1,
+  "description": "Network for the Unkernel app (Linux on WebAssembly): a Wisp proxy on 127.0.0.1 and optional port forwarding into Linux. The TV stays out of reach.",
+  "author": "unkernel-tizen",
+  "permissions": [],
+  "main": "index.js",
+  "ui": {
+    "label": "Unkernel network"
+  }
+}
