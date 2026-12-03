@@ -11,7 +11,7 @@
 // "Unkernel network" on the TV itself, ws://127.0.0.1:8790/; --wisp=pc: scripts/wisp-server.mjs on
 // this PC, every local address, for development), --disk-mib=n (data disk size, default 4096),
 // --memory=n (MiB, default 256), --no-jit (interpret user code only). All of these are defaults:
-// the app's own settings (Yellow → Ajustes) override them on the TV.
+// the app's own settings (Yellow → Unkernel settings…) override them on the TV.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

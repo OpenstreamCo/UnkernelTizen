@@ -1,6 +1,6 @@
 {
   "name": "unkernel-tizen",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "private": true,
   "description": "unkernel (Linux on WebAssembly) on engines without JSPI, such as Samsung Tizen TVs, through Asyncify",
   "type": "module",

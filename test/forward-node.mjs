@@ -41,7 +41,7 @@ vm.onOutput((b) => (out += Buffer.from(b).toString("latin1")));
 const fwd = startPortForwarding({ url: `ws://127.0.0.1:${port}/fwd`, vm, log: (l) => console.log(l), onInfo: (f) => (infos = f) });
 
 // The guest listens on 8000, greets whoever connects and prints what it receives.
-vm.write("echo hola-desde-linux > /tmp/msg; (nc -l -p 8000 < /tmp/msg | sed 's/^/RECIBIDO:/') & sleep 1; echo NC-LISTO\n");
+vm.write("echo hello-from-linux > /tmp/msg; (nc -l -p 8000 < /tmp/msg | sed 's/^/RECEIVED:/') & sleep 1; echo NC-READY\n");
 const until = async (cond, what, ms = 60000) => {
 	const t0 = Date.now();
 	while (!cond()) {
@@ -49,29 +49,29 @@ const until = async (cond, what, ms = 60000) => {
 		await new Promise((r) => setTimeout(r, 50));
 	}
 };
-await until(() => /NC-LISTO\r?\n/.test(out), "nc in the guest");
+await until(() => /NC-READY\r?\n/.test(out), "nc in the guest");
 await until(() => hub.state().appConnected && infos.length === 1 && infos[0].listening, "the app and the forward");
 
 // From the home network side: connect to the TV port.
 const got = await new Promise((resolveGot) => {
 	let data = "";
-	const s = tcpConnect(tvPort, "127.0.0.1", () => s.write("hola-desde-la-red\n"));
+	const s = tcpConnect(tvPort, "127.0.0.1", () => s.write("hello-from-the-network\n"));
 	s.on("data", (d) => {
 		data += d;
-		if (data.includes("hola-desde-linux")) {
+		if (data.includes("hello-from-linux")) {
 			setTimeout(() => s.end(), 300);
 		}
 	});
 	s.on("close", () => resolveGot(data));
 	s.on("error", (e) => fail(`TCP: ${e.message}`));
 });
-await until(() => /RECIBIDO:hola-desde-la-red/.test(out), "the guest receiving the data", 15000);
-console.log(`network -> Linux: ${/RECIBIDO:hola-desde-la-red/.test(out) ? "ok" : "no"}; Linux -> network: ${got.trim()}`);
+await until(() => /RECEIVED:hello-from-the-network/.test(out), "the guest receiving the data", 15000);
+console.log(`network -> Linux: ${/RECEIVED:hello-from-the-network/.test(out) ? "ok" : "no"}; Linux -> network: ${got.trim()}`);
 console.log(`forward stats: app ${JSON.stringify(fwd.stats)}, shard ${JSON.stringify(hub.state().stats)}`);
 fwd.stop();
 vm.write("poweroff\n");
 await vm.exited;
 server.close();
 hub.close();
-console.log(got.includes("hola-desde-linux") ? "OK" : "FAIL");
-process.exit(got.includes("hola-desde-linux") ? 0 : 1);
+console.log(got.includes("hello-from-linux") ? "OK" : "FAIL");
+process.exit(got.includes("hello-from-linux") ? 0 : 1);

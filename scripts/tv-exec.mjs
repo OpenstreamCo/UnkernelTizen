@@ -3,8 +3,11 @@
 // (root on the TV), curl posts it to the Unkernel service's POST /exec on 127.0.0.1:8791, which
 // runs it with the SDK's exec. Prints its output and exits with its exit code.
 //
-//   node scripts/tv-exec.mjs [--tv=192.168.1.21] [--key=~/.ssh/vetro_ed25519] [--user=root]
+//   node scripts/tv-exec.mjs --tv=<TV address> [--key=~/.ssh/id_ed25519] [--user=root]
 //        [--timeout=s] [--known-hosts=file] -- "uname -a; df -h /"
+//
+// --tv and --key can also come from UNKERNEL_TV and UNKERNEL_TV_KEY. The key is the one Vetro's
+// SSH (port 2222) accepts.
 //
 // Vetro's SSH carries no stdin and no port forwarding, so the script travels in the command line
 // (base64). Long jobs: keep them under a minute per call, or start them with nohup / & in Linux.
@@ -20,11 +23,15 @@ const opts = Object.fromEntries((sep < 0 ? argv.filter((a) => a.startsWith("--")
 }));
 const script = (sep < 0 ? argv.filter((a) => !a.startsWith("--")) : argv.slice(sep + 1)).join(" ");
 if (!script) {
-	console.error('usage: node scripts/tv-exec.mjs [--tv=ip] [--user=root] [--timeout=s] -- "command"');
+	console.error('usage: node scripts/tv-exec.mjs --tv=ip [--key=file] [--user=root] [--timeout=s] -- "command"');
 	process.exit(2);
 }
-const tv = opts.tv || "192.168.1.21";
-const key = String(opts.key || join(homedir(), ".ssh", "vetro_ed25519")).replace(/^~/, homedir());
+const tv = typeof opts.tv === "string" ? opts.tv : process.env.UNKERNEL_TV;
+if (!tv) {
+	console.error("tv-exec: say which TV with --tv=<address> (or UNKERNEL_TV)");
+	process.exit(2);
+}
+const key = String(typeof opts.key === "string" ? opts.key : process.env.UNKERNEL_TV_KEY || join(homedir(), ".ssh", "id_ed25519")).replace(/^~/, homedir());
 const user = /^[a-z_][a-z0-9_-]*$|^\d+$/.test(opts.user || "") ? opts.user : "root";
 const timeout = Math.min(Math.max(Number(opts.timeout) || 50, 1), 1800);
 

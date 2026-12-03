@@ -32,20 +32,20 @@ const DEFAULT_TEST_CMD = "uname -a; head -2 /proc/meminfo; cat /etc/alpine-relea
 const KEY = { ENTER: 13, UP: 38, DOWN: 40, BACK: 10009, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406 };
 // [command, what it is, action]: an action opens something in the app instead of typing.
 const COMMANDS = [
-	["Ajustes de Unkernel…", "memoria, red, disco, puertos", "settings"],
+	["Unkernel settings…", "memory, network, disk, ports", "settings"],
 	["uname -a", "kernel"],
-	["cat /etc/os-release", "distribución"],
-	["free -m", "memoria"],
-	["df -h / /data", "discos"],
-	["top", "procesos (Rojo sale)"],
-	["ip -4 addr show eth0", "red"],
-	["wget -qO- http://example.com | head -5", "prueba de red"],
-	["doas apk update", "actualizar índice"],
-	["doas apk add htop", "instalar htop"],
-	["htop", "htop (Rojo sale)"],
-	["dmesg | tail -25", "log del kernel"],
-	["sync", "guardar el disco"],
-	["poweroff", "apagar Linux"],
+	["cat /etc/os-release", "distribution"],
+	["free -m", "memory"],
+	["df -h / /data", "disks"],
+	["top", "processes (Red quits)"],
+	["ip -4 addr show eth0", "network"],
+	["wget -qO- http://example.com | head -5", "network test"],
+	["doas apk update", "update the package index"],
+	["doas apk add htop", "install htop"],
+	["htop", "htop (Red quits)"],
+	["dmesg | tail -25", "kernel log"],
+	["sync", "write the disk out"],
+	["poweroff", "power Linux off"],
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -152,16 +152,16 @@ function loadBytes(url, progress) {
 			if ((x.status === 200 || x.status === 0) && x.response) resolve(new Uint8Array(x.response));
 			else reject(new Error(`${url}: HTTP ${x.status}`));
 		};
-		x.onerror = () => reject(new Error(`${url}: no se pudo leer`));
+		x.onerror = () => reject(new Error(`${url}: could not be read`));
 		x.send();
 	});
 }
 
-function showError(e, help = "Enter: volver a intentarlo · Amarillo: ajustes (p. ej. menos memoria) · Atrás ×2: salir") {
+function showError(e, help = "Enter: try again · Yellow: settings (less memory, for example) · Back ×2: exit") {
 	const el = $("error");
 	const lines = [`${e && e.name && e.name !== "Error" ? e.name + ": " : ""}${e && e.message ? e.message : e}`];
 	if (e && e.stack && !state.canLocal) lines.push(...String(e.stack).split("\n").slice(1, 10).map((l) => "  " + l.trim()));
-	if (e && e.cause) lines.push(`causa: ${e.cause.message || e.cause}`);
+	if (e && e.cause) lines.push(`cause: ${e.cause.message || e.cause}`);
 	lines.push("", help);
 	el.textContent = lines.join("\n");
 	el.hidden = false;
@@ -197,7 +197,7 @@ function restoreTerminalFocus() {
 async function applyLocalSettings(draft) {
 	saveSettings(draft);
 	if (draft.resetDisk) requestDiskReset();
-	toast("Guardando y reiniciando…", 10000);
+	toast("Saving and restarting…", 10000);
 	if (!draft.resetDisk) await saveDisk();
 	location.reload();
 }
@@ -250,16 +250,16 @@ async function saveDisk(timeout = 8000) {
 async function exitApp() {
 	if (state.exiting) return;
 	state.exiting = true;
-	if (state.mode === "local") toast("Guardando el disco…", 10000);
-	else if (state.mode === "service") toast("Linux sigue en marcha en segundo plano", 3000);
+	if (state.mode === "local") toast("Saving the disk…", 10000);
+	else if (state.mode === "service") toast("Linux keeps running in the background", 3000);
 	const saved = await saveDisk();
-	if (!saved) toast("No se pudo guardar todo el disco", 3000);
+	if (!saved) toast("Could not save the whole disk", 3000);
 	setTimeout(() => {
 		try {
 			tizen.application.getCurrentApplication().exit();
 		} catch (e) {
 			state.exiting = false;
-			toast("Aquí no se puede salir (no es una tele)");
+			toast("Cannot exit here (this is not a TV)");
 		}
 	}, state.mode === "service" ? 800 : 0);
 }
@@ -316,7 +316,7 @@ function onKey(e) {
 		if (performance.now() - state.backAt < 2000) exitApp();
 		else {
 			state.backAt = performance.now();
-			toast("Pulsa Atrás otra vez para salir");
+			toast("Press Back again to exit");
 		}
 	} else if ((state.failed || state.halted) && k === KEY.ENTER) {
 		location.reload();
@@ -387,12 +387,12 @@ function launchService(id) {
 // ---------------------------------------------------------------------------------------------
 // Linux in the background service
 
-const STATE_LABEL = { starting: "Linux arrancando…", running: "Linux en marcha", stopping: "Linux parándose…", stopped: "Linux apagado (OK: arrancar)", error: "Linux parado" };
+const STATE_LABEL = { starting: "Linux starting…", running: "Linux running", stopping: "Linux stopping…", stopped: "Linux off (OK: start)", error: "Linux stopped" };
 
 function showServiceStatus() {
 	const s = state.svcState;
 	if (!state.link) {
-		$("status").textContent = "reconectando con el servicio…";
+		$("status").textContent = "reconnecting to the service…";
 		return;
 	}
 	if (!s) return;
@@ -401,11 +401,11 @@ function showServiceStatus() {
 	$("status").textContent = [
 		STATE_LABEL[s.state] || s.state,
 		s.state === "running" && s.memoryMiB ? `${s.memoryMiB} MiB` : null,
-		s.disk ? `disco ${gib(s.disk.size)}` : null,
-		c.net ? (c.lan ? "red + casa" : "red") : "sin red",
-		on ? `${on} puerto${on > 1 ? "s" : ""}` : null,
+		s.disk ? `disk ${gib(s.disk.size)}` : null,
+		c.net ? (c.lan ? "internet + LAN" : "internet") : "no network",
+		on ? `${on} port${on > 1 ? "s" : ""}` : null,
 		c.jit ? "JIT" : null,
-		"en segundo plano",
+		"in the background",
 	].filter(Boolean).join(" · ");
 }
 
@@ -414,19 +414,19 @@ function serviceNotes() {
 	if (!s) return [];
 	const lines = [];
 	const parts = [STATE_LABEL[s.state] || s.state];
-	if (s.state === "running") parts.push(`${s.memoryMiB} MiB`, `arranque ${fmt(s.bootMs)}`);
+	if (s.state === "running") parts.push(`${s.memoryMiB} MiB`, `boot ${fmt(s.bootMs)}`);
 	if (s.error) parts.push(s.error);
 	lines.push(parts.join(" · "));
-	if (s.disk) lines.push(`Disco: usa ${gib(s.disk.used)} de ${gib(s.disk.size)}${s.disk.free !== null ? ` · quedan ${gib(s.disk.free)} libres en la tele` : ""}`);
+	if (s.disk) lines.push(`Disk: ${gib(s.disk.used)} used of ${gib(s.disk.size)}${s.disk.free !== null ? ` · ${gib(s.disk.free)} free on the TV` : ""}`);
 	const ssh = s.ssh;
 	if (ssh && ssh.state !== "off") {
 		const fwd = (s.forwards || []).find((f) => f.guestPort === 22 && f.on);
 		const where = fwd && state.lan && state.lan.length ? ` · ssh -p ${fwd.tvPort} user@${state.lan[0]}` : "";
-		lines.push(ssh.state === "ready" ? `SSH listo${where}` : ssh.state === "starting" ? "SSH: preparándolo (la primera vez instala dropbear)…" : `SSH: ${ssh.detail || "no ha arrancado"}`);
+		lines.push(ssh.state === "ready" ? `SSH ready${where}` : ssh.state === "starting" ? "SSH: setting up (the first time it installs dropbear)…" : `SSH: ${ssh.detail || "not started"}`);
 	}
-	if (s.restartNeeded && s.restartNeeded.length) lines.push("Hay cambios que esperan a reiniciar Linux.");
-	if (state.lan && state.lan.length && (s.forwards || []).length) lines.push(`IP de la tele: ${state.lan.join(", ")}`);
-	if (s.version) lines.push(`Servicio ${s.version}`);
+	if (s.restartNeeded && s.restartNeeded.length) lines.push("Some changes take effect when Linux restarts.");
+	if (state.lan && state.lan.length && (s.forwards || []).length) lines.push(`TV address: ${state.lan.join(", ")}`);
+	if (s.version) lines.push(`Service ${s.version}`);
 	return lines;
 }
 
@@ -452,11 +452,11 @@ function applyServiceSettings(draft) {
 	const running = s.state === "running" || s.state === "starting";
 	if (draft.resetDisk) {
 		state.svc.json({ t: "resetDisk" });
-		toast("Borrando el disco y reiniciando Linux…", 4000);
+		toast("Erasing the disk and restarting Linux…", 4000);
 	} else if (restart && running) {
 		state.svc.json({ t: "restart" });
-		toast("Reiniciando Linux con los ajustes nuevos…", 4000);
-	} else toast("Guardado");
+		toast("Restarting Linux with the new settings…", 4000);
+	} else toast("Saved");
 	restoreTerminalFocus();
 }
 
@@ -499,11 +499,11 @@ async function runService(service) {
 	// One client, which keeps trying: if the service does not answer in 3 s it may not be running
 	// (a public certificate may not get the start at boot), so it is started and the same client
 	// waits for it. A second client would show Linux's output twice once both got through.
-	const svc = await step("Conectando con Linux", (detail) => connectService({
+	const svc = await step("Connecting to Linux", (detail) => connectService({
 		...handlers,
 		slowMs: 3000,
 		onSlow: () => {
-			detail("arrancando el servicio…");
+			detail("starting the service…");
 			launchService(service.id || SERVICE_ID);
 		},
 		firstTimeoutMs: 28000,
@@ -522,7 +522,7 @@ async function runService(service) {
 		power: () => {
 			const s = state.svcState;
 			if (!s) return null;
-			return { label: s.state === "running" || s.state === "starting" ? "Apagar Linux (sigue en el servicio, apagado)" : "Arrancar Linux" };
+			return { label: s.state === "running" || s.state === "starting" ? "Power Linux off (the service stays, with Linux off)" : "Start Linux" };
 		},
 		onPower: () => {
 			const s = state.svcState;
@@ -542,7 +542,7 @@ async function runService(service) {
 	});
 	term.onResize(({ cols, rows }) => svc.json({ t: "resize", cols, rows }));
 	showTerminal(term);
-	$("exit-hint").textContent = "Atrás ×2: salir (Linux sigue)";
+	$("exit-hint").textContent = "Back ×2: exit (Linux keeps running)";
 	takeKeyboard(term);
 	// xterm.js's own answers to Linux's queries (term.onData) are not sent: the service's
 	// terminal answers them, whether the app is connected or not.
@@ -589,18 +589,18 @@ async function runLocal() {
 	});
 	if (q.has("panel")) state.panel.open(); // screenshots
 
-	const wasm = await step("Leyendo el kernel", (p) => loadBytes("unkernel.wasm", p));
-	const module = await step(`Compilando el kernel (${(wasm.length / 1048576).toFixed(1)} MiB)`, () => WebAssembly.compile(wasm));
-	const erofs = await step("Leyendo Alpine Linux", (p) => loadBytes("alpine.erofs", p));
+	const wasm = await step("Reading the kernel", (p) => loadBytes("unkernel.wasm", p));
+	const module = await step(`Compiling the kernel (${(wasm.length / 1048576).toFixed(1)} MiB)`, () => WebAssembly.compile(wasm));
+	const erofs = await step("Reading Alpine Linux", (p) => loadBytes("alpine.erofs", p));
 
 	if (takeDiskReset()) {
-		await step("Borrando el disco de Linux", () => resetDataDisk({ log }));
+		await step("Erasing Linux's disk", () => resetDataDisk({ log }));
 	}
 
 	// The data disk: the guest's changes, kept in IndexedDB between runs. Without it, they live
 	// in memory until the guest powers off.
 	const diskMiB = settings.diskMiB;
-	const disk = await step("Abriendo el disco", async (detail) => {
+	const disk = await step("Opening the disk", async (detail) => {
 		try {
 			return await openDataDisk({
 				template: bundledBoot(module).datadisk,
@@ -608,12 +608,12 @@ async function runLocal() {
 				log,
 				onError: (e) => {
 					log(`disk error: ${e && e.message}`);
-					toast(`Error del disco: ${e && e.message}`, 5000);
+					toast(`Disk error: ${e && e.message}`, 5000);
 				},
 			});
 		} catch (e) {
 			log(`no data disk: ${e && e.message}`);
-			detail("sin disco");
+			detail("no disk");
 			return null;
 		}
 	});
@@ -633,14 +633,14 @@ async function runLocal() {
 	const netLog = (line) => {
 		log(line);
 		if (/unavailable; guest network offline/.test(line)) {
-			toast(wispOnTv ? "Sin red: enciende el Shard «Unkernel network» en Vetro" : "Sin red: el proxy Wisp no responde", 8000);
+			toast(wispOnTv ? "No network: turn on the “Unkernel network” Shard in Vetro" : "No network: the Wisp proxy does not answer", 8000);
 		}
 	};
 	const term = state.term || (await openTerminal(settings.fontSize));
 	state.term = term;
 
 	let memoryMiB = 0;
-	const vm = await step("Arrancando Linux", (detail) => createKernel({
+	const vm = await step("Booting Linux", (detail) => createKernel({
 		kernel: module,
 		distro: new BaseDisk({ size: erofs.length, identity: "unkernel-tizen alpine", read: (off, len) => erofs.subarray(off, off + len) }),
 		disks: disk ? [disk] : [],
@@ -661,13 +661,13 @@ async function runLocal() {
 		const on = (state.forwards || []).filter((f) => f.listening).length;
 		$("status").textContent = [
 			`${memoryMiB} MiB`,
-			disk ? `disco ${(diskMiB / 1024).toFixed(0)} GiB` : "sin disco",
-			wisp ? (wispOnTv ? "red en la tele" : "red por el PC") : "sin red",
-			on ? `${on} puerto${on > 1 ? "s" : ""} abierto${on > 1 ? "s" : ""}` : null,
-			settings.jit ? "JIT" : "sin JIT",
-			`arranque ${fmt(bootMs)}`,
-			jspi === "native" ? "JSPI nativo" : "polyfill",
-			"en la app",
+			disk ? `disk ${(diskMiB / 1024).toFixed(0)} GiB` : "no disk",
+			wisp ? (wispOnTv ? "network on the TV" : "network via the PC") : "no network",
+			on ? `${on} port${on > 1 ? "s" : ""} open` : null,
+			settings.jit ? "JIT" : "no JIT",
+			`boot ${fmt(bootMs)}`,
+			jspi === "native" ? "native JSPI" : "polyfill",
+			"in the app",
 		].filter(Boolean).join(" · ");
 	};
 	showStatus();
@@ -750,7 +750,7 @@ async function runLocal() {
 
 	const exit = await vm.exited;
 	state.halted = true;
-	term.write(`\r\n\x1b[33mLinux se ha apagado (${exit.kind}, código ${exit.code}). Enter: arrancar de nuevo · Amarillo: ajustes · Atrás ×2: salir\x1b[0m\r\n`);
+	term.write(`\r\n\x1b[33mLinux has powered off (${exit.kind}, code ${exit.code}). Enter: start again · Yellow: settings · Back ×2: exit\x1b[0m\r\n`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -780,7 +780,7 @@ async function main() {
 			return;
 		} catch (e) {
 			state.canLocal = true;
-			showError(e, "Enter: volver a intentarlo · Azul: arrancar Linux dentro de la app (se apaga al salir) · Atrás ×2: salir");
+			showError(e, "Enter: try again · Blue: run Linux inside the app (it stops when you exit) · Back ×2: exit");
 			return;
 		}
 	}

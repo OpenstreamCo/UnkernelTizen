@@ -80,7 +80,7 @@ export function createForwards({ vm, log = () => {}, bind = "0.0.0.0" }) {
 		l.server = server;
 		server.on("error", (e) => {
 			l.listening = false;
-			l.error = e.code === "EADDRINUSE" ? "puerto ocupado (¿el Shard de Vetro sigue encendido?)" : e.code === "EACCES" ? "sin permiso para ese puerto" : e.code || e.message;
+			l.error = e.code === "EADDRINUSE" ? "port in use (is the Vetro Shard still on?)" : e.code === "EACCES" ? "no permission for that port" : e.code || e.message;
 			log(`[fwd] TV port ${f.tvPort}: ${e.code || e.message}`);
 		});
 		server.listen(f.tvPort, bind, () => {

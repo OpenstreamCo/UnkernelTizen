@@ -138,7 +138,7 @@ try {
 	await a.until(/30 100/);
 	step("commands and the app's size (30x100) work");
 
-	// A listener in Linux for the forward: tele 18222 -> Linux 8080.
+	// A listener in Linux for the forward: TV port 18222 -> Linux 8080.
 	a.type("(while true; do echo HELLO-FWD | nc -l -p 8080; done) >/dev/null 2>&1 &\n");
 	await new Promise((r) => setTimeout(r, 1500));
 	const got = await tcpRead(FWD_PORT, /HELLO-FWD/);
