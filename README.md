@@ -1,243 +1,440 @@
-# unkernel-tizen
+# Unkernel for Tizen TVs
 
-[unkernel](https://github.com/pithings/unkernel) (Linux 7.x compilado a WebAssembly) en motores sin
-JSPI, con el objetivo de llevarlo a una tele Samsung con Tizen 7.0 (Chromium 94).
+**A real Linux on a stock Samsung TV, in WebAssembly. A proof of concept.**
 
-## El problema
+> [!IMPORTANT]
+> **This is a proof of concept, not a product.** It shows that a real Linux kernel with an
+> unmodified Alpine user space can run on a Samsung Tizen TV inside the TV's own web engine, with no
+> root, no native code and no firmware changes. It works, and it is slow. The reasons it is slow
+> are in the platform, not in this code, so there is little room to make it much faster.
+> [Why it stays a proof of concept](#why-it-stays-a-proof-of-concept) explains why.
 
-unkernel cambia de tarea con JSPI (`WebAssembly.Suspending` / `WebAssembly.promising`): cada tarea
-del kernel es una pila de Wasm que se suspende en `wasm_switch_to` y se reanuda más tarde. JSPI llegó
-en Chrome 137, y las teles Samsung llevan Chromium 94 (2023), 108 (2024), 120 (2025) y 130 (2026).
+This project packages [unkernel](https://github.com/pithings/unkernel), Linux 7.x compiled to
+WebAssembly by the unkernel authors, as a Tizen TV app. unkernel needs JSPI (JavaScript Promise
+Integration), which no TV engine has, so this project adds a replacement built on Binaryen's
+Asyncify, plus the app, a background service and the glue to make Linux usable from a sofa.
 
-El resto sí encaja: el `unkernel.wasm` solo usa MVP más `memory.copy`/`memory.fill`, que Chromium 94
-ya tiene, sin SIMD, atómicos (con una CPU), excepciones, tail calls ni memory64.
+What you get on the TV:
 
-## La solución
+- **Alpine Linux (aarch64) in a background service.** It keeps running when the app is closed and
+  boots in about 2.4 s.
+- **A terminal app** for the remote or a USB/Bluetooth keyboard, with a command menu and a
+  settings panel.
+- **Internet from Linux.** The home network is reachable only if you allow it, and the TV itself
+  never is.
+- **Port forwards** from the TV's ports into Linux, and an SSH server that sets itself up:
+  `ssh -p 2500 user@<TV address>`.
+- **A persistent disk**, kept as a sparse file in the app's data folder.
 
-JSPI no se puede imitar solo con JavaScript, porque congela la pila de Wasm. Asyncify (Binaryen) sí lo
-consigue reescribiendo el módulo para que sepa desenrollar su pila a un buffer y reconstruirla
-después. Este proyecto tiene tres piezas:
+Not affiliated with Samsung or with the unkernel project. "Unkernel" is only the app's name on the
+TV.
 
-- `src/transform.mjs` y `scripts/transform.mjs`: pasan Asyncify al kernel con las importaciones que
-  suspenden (`wasm_switch_to`, `wasm_snapshot_point` y, de WASI, `poll_oneoff`, `sched_yield` y
-  `proc_exit`). Resta 16 páginas (1 MiB) al único `memory.size`, el de `_start`, que calcula
-  `memory_end`: el kernel ya no toca esa zona y ahí va el buffer de Asyncify. Además escriben la
-  sección `jspi-polyfill` con lo que necesita el polyfill y conservan las secciones que lee el SDK
-  (initramfs, línea de comandos, disco de datos y `target_features`: sin esta, el SDK supone
-  memory64 y pide un `WebAssembly.Memory` con BigInt que Chromium 94 rechaza).
-- `src/jspi-polyfill.mjs`: `WebAssembly.Suspending` y `WebAssembly.promising` sobre Asyncify. Cada
-  llamada a un `promising()` es una fibra. Al suspenderse se desenrolla al buffer, los bytes se
-  copian a JavaScript, y al reanudarse se devuelven y se reconstruye la pila. El SDK de unkernel no
-  se toca.
-- `test/boot-node.mjs`: arranca Alpine en Node 24, que sin `--experimental-wasm-jspi` no tiene JSPI
-  y por eso sirve de banco de pruebas.
+## Contents
 
-## Uso
+- [Why it stays a proof of concept](#why-it-stays-a-proof-of-concept)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Build and install](#build-and-install)
+- [Using it](#using-it)
+- [The background service](#the-background-service)
+- [Linux inside the app (no service)](#linux-inside-the-app-no-service)
+- [Tests](#tests)
+- [Status](#status)
+- [Security notes](#security-notes)
+- [Licenses](#licenses)
+
+## Why it stays a proof of concept
+
+### What it proves
+
+- **A TV that runs only signed code can still run a full Linux**, with its own kernel, MMU,
+  `fork`, ext4, TCP/IP and package manager. To the TV, Linux is not code: it is a WebAssembly
+  module and some data that Samsung's own signed engine runs. No security feature of the TV is
+  bypassed.
+- **JSPI can be replaced on engines from 2021** (Chromium 94, Node 18) by Asyncify, at a small
+  cost: about 8 % on the time from boot to power-off in Node (0.489 s against 0.453 s with
+  native JSPI).
+
+### Where the time goes
+
+Every command typed on the TV goes through this chain:
+
+```
+aarch64 program (Alpine)
+  → kwemu: an aarch64 CPU emulated inside the kernel (an interpreter, and a JIT to wasm for hot code)
+    → the Linux kernel, compiled to wasm and rewritten by Asyncify
+      → V8, in the TV's web engine or its service engine (a 32-bit ARM build on the TV tried)
+        → the TV's ARM CPU, shared with everything else the TV is doing
+```
+
+unkernel makes the kernel fast: on a desktop, syscalls and `fork` run at close to native speed.
+User programs run on the emulated CPU, though, and that is where they spend their time. Nothing
+in this project can remove that layer.
+
+### Why there is little room to improve
+
+1. **Emulation is the only way in.** Tizen checks the signature of every executable: an unsigned
+   binary does not run, wherever it is stored. That rules out native Linux, a chroot, containers
+   and KVM. Getting around it would mean defeating Samsung's platform security, which this
+   project does not do and will not do. Code that the TV treats as data, inside its signed engine,
+   is the only way in, and that means a CPU emulator.
+2. **A 32-bit engine running a 64-bit machine.** The TV tried runs a 32-bit (armv7l) user space,
+   so its V8 is a 32-bit build. The emulated aarch64 CPU works on 64-bit registers, and a 32-bit V8
+   splits every 64-bit wasm operation into 32-bit halves. Desktop benchmarks do not carry over.
+3. **One slow CPU, shared.** Linux runs on one CPU here, because unkernel's SMP patch applies to the
+   original kernel and the Asyncify rewrite drops it. Even ported, SMP would add a core or two of
+   a low-power TV chip that is also decoding video and drawing the TV's own interface. On the TV
+   tried, the load average was often above 30 while other apps ran.
+4. **Little memory.** That TV has 1.5 GiB of RAM, and about 330 MiB was free with its own apps
+   running. Linux gets 192 MiB by default (128 to 384), reserved for the whole session, and Tizen
+   closes apps when memory runs short.
+5. **No JSPI, and native JSPI would barely help.** JSPI arrived in Chrome 137. Samsung TVs ship
+   Chromium 94 (2023 models), 108 (2024), 120 (2025) and 130 (2026), and the background service
+   runs on Node 18. Once a TV engine has JSPI, Asyncify can go: the kernel shrinks from 15.5 to
+   12.1 MiB and task switches get cheaper. That saves about 8 %, and the emulated CPU stays.
+6. **The network stays in user mode.** Neither a web app nor the TV's Node can open raw sockets or
+   a TUN/TAP device without native code. Linux's TCP and UDP travel over the engine's ordinary
+   sockets, so there is no bridged adapter, no ping beyond the gateway and no IPv6. Connections
+   come in only through port forwards that you set up.
+7. **A terminal, not a desktop.** In desktop browsers unkernel can drive a framebuffer, GL and
+   sound. This app only offers a terminal, and with the CPU it has, a graphical session is not
+   realistic.
+8. **The platform controls the app's lifecycle.** All web services on the TV share one
+   `wrt-service` process. With a public certificate, Tizen registers the service without starting
+   it at boot or restarting it. The firmware also decides what the app may reach: on the TV tried,
+   `127.0.0.1` stays blocked even when `config.xml` declares it, and a firmware update could
+   change any of this.
+
+### What it feels like
+
+Measured on one TV: Tizen 9 (a 2025 model), armv7l, 1.5 GiB of RAM.
+
+| Task | Time |
+| --- | --- |
+| Linux boot in the service | about 2.4 s |
+| SSH login (dropbear, with a key) | 6 to 8 s with `-o KexAlgorithms=curve25519-sha256`; about 16 s with the default key exchange of Windows' OpenSSH (`mlkem768x25519`) |
+| OpenSSH 10's `sshd` | more than 60 s per connection before the banner. Each connection starts a new `sshd-session`, which loads 4.5 MB of `libcrypto` first. `ssh-keygen -l` took 3.3 s and `sshd -t` 7.5 to 29 s. This is why the service sets up dropbear instead |
+| `apk add` | minutes: downloads and checks are OpenSSL work on the emulated CPU |
+
+For comparison, on a desktop PC, the same app in Chromium 94 hashes 16 MiB with `sha256sum` in
+2.69 s on the interpreter and in 0.49 s with the JIT.
+
+### What is left to try, and why it is small
+
+- **Native JSPI**, once a TV engine has it: a few percent.
+- **SMP**: port unkernel's SMP patch to the transformed kernel, for one or two more cores of a busy
+  TV chip.
+- **Newer unkernel releases**: a faster kwemu or a wider JIT come with a new kernel (run
+  `npm run transform` again).
+- **Lighter software in the guest**: dropbear instead of OpenSSH, and `curve25519-sha256` instead
+  of post-quantum key exchange. So far this has made the biggest difference.
+
+None of these changes the overall picture. The TV can run a shell, small scripts and a small
+always-on server, such as SSH or a tiny web server. It is not suited to compiling, heavy
+cryptography or anything where speed matters.
+
+## How it works
+
+### The problem: JSPI
+
+unkernel switches tasks with JSPI (`WebAssembly.Suspending` and `WebAssembly.promising`). Each
+kernel task is a wasm stack that suspends in `wasm_switch_to` and resumes later. Everything else
+fits: `unkernel.wasm` uses only the wasm MVP plus `memory.copy` and `memory.fill`, which Chromium 94
+already has, with no SIMD, atomics (one CPU), exceptions, tail calls or memory64.
+
+### The solution: Asyncify
+
+JavaScript alone cannot imitate JSPI, because JSPI freezes a wasm stack. Asyncify (Binaryen) can,
+by rewriting the module so that it can unwind its stack into a buffer and rebuild it later.
+
+- `src/transform.mjs` and `scripts/transform.mjs` run Asyncify on the kernel, with the imports
+  that suspend: `wasm_switch_to`, `wasm_snapshot_point` and, from WASI, `poll_oneoff`,
+  `sched_yield` and `proc_exit`. The transform takes 16 pages (1 MiB) off the only `memory.size`,
+  the one in `_start` that computes `memory_end`. The kernel no longer touches that area, and the
+  Asyncify buffer goes there. The transform also writes a `jspi-polyfill` section with what the
+  polyfill needs, and keeps the sections the SDK reads: initramfs, command line, data disk and
+  `target_features`. Without `target_features` the SDK assumes memory64 and asks for a
+  `WebAssembly.Memory` with BigInt sizes, which Chromium 94 rejects. It takes about 160 s, and the
+  kernel grows from 12.1 to 15.5 MiB.
+- `src/jspi-polyfill.mjs` implements `WebAssembly.Suspending` and `WebAssembly.promising` on top of
+  Asyncify. Each call to a `promising()` function is a fiber. When it suspends, its stack unwinds
+  into the buffer and the bytes are copied out to JavaScript; when it resumes, they are copied
+  back and the stack is rebuilt. The unkernel SDK is used unchanged.
+- `src/yield-guard.mjs`: with input waiting on the console, the kernel's `poll_oneoff` returns at
+  once and tasks wake each other in microtasks. The event loop never reaches the host's I/O, and
+  an asynchronous disk waits forever. This also happens with native JSPI. The guard delays those
+  answers by one macrotask once they have run for more than 8 ms without a break.
+- `src/jit-async.mjs`: Chrome refuses synchronous compilation of more than 4 KB of wasm on the
+  main thread, so every larger JIT block failed. Such a compilation now gets a stub that hands
+  control back to the interpreter (`jl << 8`: nothing executed; `jitcore.enter` records the block
+  before the call), while `WebAssembly.compile` builds the real module. When the compilation
+  finishes, the module replaces the stub, if that same stub is still in its table slot.
+- The JIT is safe with Asyncify because compiled code is never on the stack when a task suspends:
+  page faults go back to the interpreter, and tasks suspend only from the scheduler.
+
+### The pieces on the TV
+
+```
+.wgt package UnkernlTV1
+├── the app (tv/)              terminal, remote and keyboard, settings
+│        │ WebSocket /term (port 8791, from the TV itself only)
+└── the service (service/)     Node 18, in the TV's shared wrt-service
+         └── worker thread     unkernel + Alpine; disk file; network; port forwards
+```
+
+The app is a terminal that connects to the service and disconnects again; Linux lives in the
+service. If the service does not answer, the app can still boot Linux inside itself, as versions
+before 0.4 did ([Linux inside the app](#linux-inside-the-app-no-service)).
+
+## Requirements
+
+- **A Samsung Tizen TV in Developer Mode**, and a way to install an unsigned `.wgt` on it: sign it
+  with your Samsung certificate (Tizen Studio) or use an installer that signs it for you.
+- **The background service needs a Node 18 service engine**, the one found on the Tizen 9 TV tried
+  (Node 18.18.2). Older TVs ship older service engines, and there the service will not start. The
+  in-app mode targets Chromium 94 (2023 models). It was tested in a desktop Chromium 94 and on the
+  Tizen 9 TV, but not on a 2023 TV.
+- **Only one TV has been tried**: a 2025 model with Tizen 9, armv7l and 1.5 GiB of RAM. Other
+  models and firmware may behave differently.
+- **[Vetro](https://github.com/andrearicci93/vetro) is optional.** It is a third-party TV manager
+  that can give root on some models. The service does not need it. It is needed for the in-app
+  mode's network (the `unkernel-net` Shard), for `scripts/tv-exec.mjs`, and to have the service
+  started at boot (Vetro: Startup → Start at boot).
+- **To build it:** Node 24 and npm.
+
+## Build and install
 
 ```sh
 npm install --ignore-scripts
-npm test                       # tests del polyfill y de la transformación
-npm run transform              # build/unkernel-asyncify.wasm (unos minutos)
-npm run boot                   # Alpine con el polyfill
-node --experimental-wasm-jspi test/boot-node.mjs --native   # referencia con JSPI nativo
+npm test                        # unit tests
+npm run transform               # build/unkernel-asyncify.wasm (about 3 minutes)
+node scripts/build-wgt.mjs --ssh-key=~/.ssh/id_ed25519.pub
 ```
 
-Para Chromium 94 (lo más parecido a la tele en el PC): `node test/boot-chromium.mjs
---chrome=ruta\chrome.exe` sirve el proyecto en `127.0.0.1:8787`, abre `test/web/index.html` sin
-interfaz y sigue la consola de la página. Un Chromium 94 portátil está en los snapshots oficiales
-(`chromium-browser-snapshots/Win_x64/911498`, 94.0.4606.0).
+The result is `build/Unkernel.wgt`, unsigned, about 10 MiB, with the app, the service, the
+transformed kernel and Alpine. esbuild bundles the app into one classic script for Chromium 94
+(`app.js`), because Tizen apps load from `file://`, where ES modules and `fetch()` are unreliable.
+The service is bundled for Node 18 (CommonJS).
 
-## La app para la tele
+Options of `build-wgt.mjs`. They are all defaults; the settings panel on the TV overrides them.
+
+| Option | Meaning |
+| --- | --- |
+| `--ssh-key=file.pub[,...]` | public keys allowed to log in as `user` over SSH |
+| `--no-service` | no background service: Linux only inside the app |
+| `--no-net` | no network |
+| `--wisp=url[,url]` | the in-app mode's Wisp proxy; default: the Vetro Shard on the TV, `ws://127.0.0.1:8790/`. `--wisp=pc` uses `scripts/wisp-server.mjs` on your PC (development only) |
+| `--disk-mib=n` | data disk size (default 4096) |
+| `--memory=n` | in-app mode memory in MiB (default 256) |
+| `--no-jit` | interpret user code only |
+
+## Using it
+
+Open **Unkernel** on the TV. The first time it starts the service, which creates the disk and
+boots Linux; after that the app attaches to the running Linux and shows the screen as it is.
+
+| Remote key | Action |
+| --- | --- |
+| Yellow | command menu (arrows and Enter), with **Unkernel settings…** at the top |
+| Red | Ctrl+C |
+| Green | Tab |
+| Blue | clear the screen |
+| Back, twice | exit the app (Linux keeps running in the service) |
+| number keys | type ports in the settings |
+
+With a USB or Bluetooth keyboard you type normally. The guest's user is `user`; use `doas` for
+root.
+
+**Settings** (Yellow → Unkernel settings…): Linux memory, JIT, internet, home network, SSH server,
+disk size (4, 8 or 16 GiB; it only grows), text size, keyboard diagnostics, port forwards, power
+Linux off or on, and erase the disk. The home network, SSH and port forwards apply when you save;
+the memory, JIT, internet and disk settings restart Linux.
+
+**SSH**: new installs forward TV port 2500 to Linux's port 22, and the service installs and starts
+dropbear the first time Linux has internet. With a key built into the package:
 
 ```sh
-npm run transform
-node scripts/build-wgt.mjs     # build/Unkernel.wgt, sin firmar
+ssh -p 2500 -o KexAlgorithms=curve25519-sha256 user@<TV address>
 ```
 
-`tv/` tiene la app: `config.xml` (paquete `UnkernlTV1`, nombre «Unkernel», icono de pingüino
-dibujado por `scripts/make-icon.mjs`), `index.html` y `app.mjs`. esbuild lo junta todo en un único
-script clásico para Chromium 94 (`app.js`), porque las apps de Tizen se abren desde `file://`, donde
-los módulos ES y `fetch()` no son de fiar. Lee el kernel y Alpine con XHR, pasa Alpine al SDK como
-`BaseDisk` en memoria y arranca con 256 MiB (si no hay, prueba 192, 160, 128 y 96). El terminal es
-xterm.js con JetBrains Mono (OFL) incluida.
+Without a key, set a password with `passwd` in Linux first.
 
-Mando: Amarillo abre un menú de comandos (flechas y Enter), Rojo es Ctrl+C, Verde es Tab, Azul
-limpia la pantalla y Atrás dos veces sale. Con un teclado USB o Bluetooth se escribe normal.
+## The background service
 
-### Linux en segundo plano (servicio, desde 0.4.0)
+Linux runs in a Tizen web service in the same package (`<tizen:service id="UnkernlTV1.Service">`,
+`service/`), not in the app, so it keeps running when the app is closed.
 
-Linux corre en un servicio web de Tizen dentro del mismo paquete (`<tizen:service
-id="UnkernlTV1.Service" on-boot auto-restart>`, `service/`), no en la app: sigue funcionando con la
-app cerrada, y la app es un terminal que se conecta y se desconecta.
+- **Engine**: the service runs in the TV's `wrt-service`, which is **Node 18.18.2** and, since
+  Tizen 6.5, **one process for the services of every app** (Vetro's too). So `service/main.js` is
+  small and starts Linux (`service/linux.js`) in **a thread of its own** (`worker_threads`), and the
+  kernel does not hold up the other services. Without threads it would run in the service's own.
+  Node 18 has no global `crypto`; `src/node-compat.mjs` adds it.
+- **Terminal**: Linux's console also feeds a headless terminal (`@xterm/headless`). When the app
+  connects it gets the screen as it is, with its scrollback (`@xterm/addon-serialize`), and then the
+  live output. That terminal answers Linux's queries (cursor position) whether the app is connected
+  or not. Protocol: `service/protocol.mjs`, a WebSocket on port **8791** (`/term`), for connections
+  from the TV itself only. The app comes in through the TV's LAN address. `GET /status` returns the
+  state as JSON (over SSH: `curl 127.0.0.1:8791/status`).
+- **Network**: real sockets (the SDK's `directBackend()`) behind the rules in
+  `src/guarded-net.mjs`: never loopback, link-local, multicast, reserved addresses or the TV's own
+  addresses; the home network only with "Home network from Linux" on.
+- **Ports**: the service listens on the TV's ports and opens each connection in Linux with
+  `vm.connect()` (`service/forwards.mjs`), over vsock to the guest's 127.0.0.1. You set them up in
+  the app's settings with the remote: presets for SSH (2500 → 22) and web (8080 → 80), or any other
+  pair typed with the number keys. Ports 2222, 8001, 8002, 8098, 8099 (Vetro), 8790 (the Shard) and
+  8791 (the service) are reserved. If the Shard is still on and uses the same port, the service
+  finds it taken: turn the Shard off.
+- **Disk**: a sparse file, `linux-disk.img`, in the package's data folder
+  (`/opt/usr/home/owner/apps_rw/UnkernlTV1/data/unkernel/`), made from the kernel's template the
+  first time. It only takes the space written (the TV tried has 1.4 GB free on `/opt`). Linux writes
+  its cache out to the file every minute and before a restart or power-off.
+- **Settings** (`service/config.mjs`, `config.json` in the same folder): memory (128 to 384 MiB,
+  192 by default, because Linux keeps all of its memory), JIT, internet, home network, SSH, disk
+  and ports. Text size and keyboard diagnostics stay in the app.
+- **Lifecycle**: if Linux powers off (`poweroff`), it stays off until you press OK. If it crashes,
+  it boots again by itself after 5 s, then 10 s, and so on up to 60 s. If the thread dies,
+  `main.js` starts it again. Logs go to `service.log` in the data folder (rotated at 1 MB), and the
+  app sends its own log lines there too.
+- **Starting with the TV**: with a public certificate, Tizen may register the service without
+  `on-boot`. The app starts it when it opens if it does not answer (`tizen.application.launch`),
+  and Vetro can set "Start at boot" for `UnkernlTV1.Service`.
+- **SSH set up by the service**: with "SSH server in Linux" on (the default), the service runs a
+  script as root after every boot (`SSH_SETUP` in `service/host.mjs`), through the SDK's `exec`,
+  without touching the console. The first time it installs **dropbear** with `apk` (this needs
+  internet; it stays on the disk). It creates an ed25519 host key, or converts one left by an
+  earlier OpenSSH so clients see the same server, adds the allowed public keys to
+  `/home/user/.ssh/authorized_keys`, and starts dropbear. Keys come from the package
+  (`--ssh-key`) or from `sshKeys` in `config.json`.
+- **Why dropbear and not OpenSSH**: OpenSSH 10 starts a new program for every connection
+  (`sshd-session`), which first loads its 4.5 MB `libcrypto`. On the TV's emulated CPU that cost
+  tens of seconds per connection before the banner. Dropbear does not use OpenSSL and serves each
+  connection with a `fork`. The script stops OpenSSH's `sshd` if it finds one running.
+- **Commands from a PC**: `POST /exec` on port 8791 runs a script in Linux (as root by default,
+  `?user=user`, `?timeout=s`) and returns `{ exitCode, stdout, stderr }`. It accepts requests only
+  from the TV itself, with the header `X-Unkernel: 1` and without `Origin`, so a web page cannot
+  call it. `node scripts/tv-exec.mjs --tv=<TV address> --key=<key> -- "uname -a; df -h /"` uses it
+  over Vetro's SSH, which carries no stdin and no tunnels, so the script travels in base64.
+- **Without the service**: if the service does not answer, the error screen offers to boot Linux
+  inside the app (Blue). `?local` in the URL does the same, and `node scripts/build-wgt.mjs
+  --no-service` builds a `.wgt` without the service.
 
-- **Motor**: el servicio corre en el `wrt-service` de la tele, que es **Node 18.18.2**, y que desde
-  Tizen 6.5 es **un único proceso para los servicios de todas las apps** (también el de Vetro). Por
-  eso `service/main.js` es pequeño y lanza Linux (`service/linux.js`) en un **hilo propio**
-  (`worker_threads`): el kernel no frena a los demás servicios. Si no hubiera hilos, correría en el
-  del servicio. Node 18 no trae `crypto` global: `src/node-compat.mjs` lo pone.
-- **Terminal**: la consola de Linux va también a un terminal sin pantalla (`@xterm/headless`). Al
-  conectarse, la app recibe la pantalla tal cual está (`@xterm/addon-serialize`, con el historial) y
-  luego la salida en directo; ese terminal es el que contesta las consultas de Linux (posición del
-  cursor), haya app o no. Protocolo: `service/protocol.mjs`, WebSocket en el puerto **8791** (`/term`),
-  solo para conexiones de la propia tele; la app entra por la IP de la tele en la red local, como
-  con el Shard. `GET /status` da el estado en JSON (por SSH: `curl 127.0.0.1:8791/status`).
-- **Red**: sockets de verdad (`directBackend()` del SDK) detrás de las reglas del Shard
-  (`src/guarded-net.mjs`: nunca loopback, enlace local, multidifusión, reservadas ni la propia tele;
-  la red de casa solo con «Red de casa desde Linux»). Ya no hacen falta ni Wisp ni el Shard.
-- **Puertos**: el servicio escucha en los puertos de la tele y abre cada conexión en Linux con
-  `vm.connect()` (`service/forwards.mjs`). Se configuran en los ajustes de la app con el mando
-  (atajos SSH 2500→22 y web 8080→80, u otro con los números). La primera vez se copian los del Shard.
-  Si el Shard sigue encendido con el mismo puerto, el servicio lo verá ocupado: apágalo.
-- **Disco**: un fichero disperso, `linux-disk.img`, en la carpeta de datos del paquete
-  (`/opt/usr/home/owner/apps_rw/UnkernlTV1/data/unkernel/`), hecho con la plantilla del kernel la
-  primera vez; solo ocupa lo escrito (la partición `/opt` de la tele tiene 1,4 GB libres). Linux
-  vuelca su caché al fichero cada minuto y antes de reiniciar o apagar. El disco de IndexedDB de las
-  versiones anteriores no se pasa: lo instalado hay que repetirlo una vez.
-- **Ajustes** (`service/config.mjs`, `config.json` en la misma carpeta): memoria (128–384 MiB; 192
-  por defecto, porque Linux ocupa siempre su memoria), JIT, internet, red de casa, disco y puertos.
-  Los de red de casa y puertos se aplican al guardar; los demás reinician Linux. Letra y diagnóstico
-  de teclado siguen en la app.
-- **Ciclo de vida**: si Linux se apaga (`poweroff`) se queda apagado hasta pulsar OK; si se cae,
-  vuelve a arrancar solo (5 s, 10 s… hasta 60 s). Si el hilo muere, `main.js` lo relanza. Logs en
-  `service.log`, en la carpeta de datos (rota a 1 MB); la app manda los suyos ahí.
-- **Arranque con la tele**: con certificado público, Tizen puede registrar el servicio sin «on-boot».
-  La app lo lanza al abrirse si no responde (`tizen.application.launch`), y en Vetro se puede activar
-  «Start at boot» para `UnkernlTV1.Service`.
-- **SSH ya montado (desde 0.5.0)**: con «Servidor SSH en Linux» (encendido por defecto), cada vez
-  que Linux arranca el servicio ejecuta como root, con el `exec` del SDK y sin tocar la consola, un
-  guion (`SSH_SETUP` en `service/host.mjs`): la primera vez instala **dropbear** con `apk` (hace
-  falta internet; queda en el disco), genera su clave de servidor ed25519 (o convierte la de un
-  OpenSSH anterior, así los clientes ven el mismo servidor), añade las claves públicas permitidas a
-  `/home/user/.ssh/authorized_keys` y arranca dropbear. Las claves van en el paquete
-  (`node scripts/build-wgt.mjs --ssh-key=~/.ssh/mi_clave.pub`) o en `sshKeys` del `config.json`;
-  sin clave, `passwd` en Linux. Las instalaciones nuevas traen la redirección 2500→22, así que
-  basta con `ssh -p 2500 user@IP-de-la-tele`, con la app cerrada.
-  **Por qué dropbear y no OpenSSH** (0.5.0 usaba OpenSSH): OpenSSH 10 arranca un programa nuevo
-  por cada conexión (`sshd-session`) que carga antes su `libcrypto` de 4,5 MB; en la tele, con la
-  CPU emulada, eso eran decenas de segundos de CPU por conexión antes del saludo (`ssh-keygen -l`
-  tardaba 3,3 s y `sshd -t` entre 7,5 y 29 s). Dropbear no usa OpenSSL y atiende cada conexión con
-  un `fork`. El guion para el sshd de OpenSSH si lo encuentra en marcha. (Con OpenSSH había además
-  que quitar `PerSourcePenalties`: todo llega desde 127.0.0.1 por la redirección.)
-- **Órdenes desde el PC (desde 0.5.0)**: `POST /exec` en el 8791 ejecuta un guion en Linux (root
-  por defecto, `?user=user`, `?timeout=s`) y devuelve `{ exitCode, stdout, stderr }`. Solo desde
-  la propia tele, con la cabecera `X-Unkernel: 1` y sin `Origin` (una página web no puede
-  hacerlo). `node scripts/tv-exec.mjs -- "uname -a; df -h /"` lo usa por el SSH de Vetro (que no
-  pasa stdin ni túneles: el guion viaja en base64). El terminal `/term` aún no mira el `Origin`:
-  el servicio apunta en el log el de cada conexión para limitarlo al de la app.
-- **Sin servicio**: si no responde, la pantalla de error ofrece arrancar Linux dentro de la app
-  (Azul), como antes de 0.4.0, con la red por el Shard. `?local` en la URL hace lo mismo, y
-  `node scripts/build-wgt.mjs --no-service` hace una `.wgt` sin servicio.
+## Linux inside the app (no service)
 
-Pruebas: `npm run test:service` (el servicio de extremo a extremo en Node: arranque, comandos, irse y
-volver con la pantalla intacta, redimensionar, una redirección, reinicio con el disco intacto,
-apagar y arrancar con Enter), `npm run node18:service` (lo mismo con Node 18), `npm run
-chrome:service` (la app de la `.wgt` en Chromium 94 conectada al servicio; la variable de entorno
-`CHROME94` dice dónde está su `chrome.exe`) y `node test/attach-node.mjs` (conectarse a un servicio
-que ya corre).
+This is the mode of versions before 0.4: Linux lives in the app and stops when the app closes. The
+app reads the kernel and Alpine with XHR, gives Alpine to the SDK as an in-memory `BaseDisk`, and
+boots with 256 MiB (falling back to 192, 160, 128 and 96 if that fails). The terminal is xterm.js
+with JetBrains Mono (OFL) bundled.
 
-Lo que sigue describe el modo dentro de la app (sin servicio), con el Shard de Vetro.
+- **Network, on the TV itself**: the SDK sends the guest's TCP and UDP through a Wisp proxy, and
+  the proxy is a Vetro Shard, `vetro-shard/unkernel-net` (`npm run shard` →
+  `build/unkernel-net-<version>.vplugin`). It is a Wisp v1 server in ES5 that uses only Node's own
+  modules, because Vetro runs Shards on the TV's Node (4.4 on old models). It resolves names on the
+  TV and refuses loopback, link-local, multicast, reserved addresses and the TV's own addresses
+  (Vetro's port runs commands as root, and its dashboard is on the TV's LAN address). The home
+  network is refused unless you allow it on the Shard's page. Without the Shard, the app boots
+  without a network and says so.
+- **A proxy on the PC, for development**: `npm run wisp` (`scripts/wisp-server.mjs`, wisp-js, with a
+  token in the path) and `node scripts/build-wgt.mjs --wisp=pc`.
+- **Port forwards**: on the Shard's page you add rows "TV port → Linux port". The Shard listens on
+  the TV port and tells the app over a control WebSocket (`/fwd`, `forward.js`). The app
+  (`src/port-forward.mjs`) opens the connection in Linux with the SDK's `vm.connect(port)` and moves
+  the bytes. This works only while the app is open.
+- **Disk**: the SDK's `openDataDisk()` in IndexedDB, made from the kernel's template; it keeps only
+  the blocks written. Changes to `/` (packages, `/home`) survive a restart. It is separate from the
+  service's disk.
+- **Input**: keys wait until Alpine's "Welcome to" banner, because console input that nothing reads
+  yet keeps the kernel's `poll_oneoff` from sleeping.
+- **Settings**: memory (128 to 512 MiB), JIT, network, text size, disk size, erase the disk (done at
+  the next start, with the disk detached). They are stored in the app's `localStorage` on top of
+  `settings.json` and apply when Linux restarts (`tv/settings.mjs`).
 
-### Red, disco y JIT
+### Things learned on the way
 
-- **Red, en la propia tele**: el SDK manda el TCP/UDP del guest por un proxy Wisp, y el proxy es un
-  Shard de Vetro, `vetro-shard/unkernel-net` (`npm run shard` → `build/unkernel-net-<versión>.vplugin`).
-  Es un servidor Wisp v1 en ES5 con los módulos de Node (Vetro corre los Shards en el Node de la
-  tele, 4.4 en las antiguas), solo en `127.0.0.1:8790`. Resuelve los nombres en la tele y rechaza
-  siempre loopback, enlace local, multidifusión, reservadas y las IP de la propia tele (su puerto
-  hace `exec` como root y su panel está en la IP local); la red de casa, salvo que se active en la
-  página del Shard. La `.wgt` usa `ws://127.0.0.1:8790/` por defecto; si el Shard está apagado, la
-  app arranca sin red y lo avisa.
-- Para desarrollo hay otro proxy en el PC: `npm run wisp` (`scripts/wisp-server.mjs`, wisp-js, ruta
-  con token) y `node scripts/build-wgt.mjs --wisp=pc`.
-- **Redirección de puertos** (de la red de casa a Linux, Shard 0.2.0): en la página del Shard se
-  añaden filas «puerto de la tele → puerto de Linux» (apagadas hasta que se encienden; 8790, 8098 y
-  2222 están reservados). El Shard escucha en ese puerto de la tele y avisa a la app por un
-  WebSocket de control en `127.0.0.1:8790/fwd` (`forward.js`); la app (`src/port-forward.mjs`) abre
-  la conexión dentro de Linux con `vm.connect(puerto)` del SDK (vsock al 127.0.0.1 del guest, con
-  semicierre) y mueve los bytes. Solo funciona con la app abierta.
+- **The keyboard** (`tv/input.mjs`): in the TV's web engine one key press can arrive as `keydown`,
+  `keypress` and an IME `input` event. xterm.js listens to all three, so keys came out twice and
+  the space bar was lost. The app takes those events before xterm.js does (capture phase on
+  `window`), turns each key into what a terminal sends (using `keyCode` when the key arrives as
+  "Unidentified"), uses one source per key press and drops the `input` event that repeats a
+  `keydown`. xterm.js only draws and answers the terminal's queries.
+- **Logs**: Tizen does not keep web apps' console output (`dlog enable_apps` is off). With the
+  service, the app sends its lines to `service.log`. In the in-app mode it sends them to the Shard
+  (`/log`), which writes them to `app.log` in its folder
+  (`/opt/usr/home/owner/share/vetro-plugins/unkernel-net/app.log`, rotated at 512 KB). The
+  "Keyboard diagnostics" setting (off by default) logs every key event, including what is typed.
+- **Loopback on Tizen**: the web app access policy does not let `<access origin="*">` reach
+  `127.0.0.1`, and on the TV tried it stays blocked even when named in `config.xml`. The app
+  therefore also tries the TV's LAN addresses (from `tizen.systeminfo`), which the wildcard covers,
+  and the servers listen on every interface but drop any connection that does not come from the
+  TV itself.
+- **Vetro and uninstalls**: Vetro's "Keep removed apps removed" (Quick settings → General) removes
+  every 10 minutes the apps that were once removed with Vetro, even when you install them again.
+  It looks as if the app crashed and uninstalled itself. Press "Allow again" for the app, or turn
+  that switch off.
 
-### Teclado y logs
+## Tests
 
-- **Teclado** (`tv/input.mjs`): en el motor web de la tele una tecla puede llegar como keydown,
-  keypress y además como `input` del IME; xterm.js escucha los tres y salían dobles, y el espacio
-  se perdía. La app intercepta todos esos eventos antes que xterm (fase de captura en `window`),
-  traduce cada tecla a lo que manda un terminal (con el keyCode cuando la tecla llega como
-  «Unidentified»), usa una sola fuente por pulsación y descarta el `input` que repite lo que ya
-  mandó el keydown. xterm.js solo pinta y contesta las consultas del terminal (posición del cursor).
-- **Logs**: Tizen no guarda la consola de las apps web (`dlog enable_apps` apagado). La app manda
-  sus líneas al Shard por `ws://127.0.0.1:8790/log` y el Shard las escribe en `app.log` en su
-  carpeta (`/opt/usr/home/owner/share/vetro-plugins/unkernel-net/app.log`, rota a los 512 KB) y
-  enseña las últimas en su página. El ajuste «Diagnóstico de teclado» (apagado por defecto) añade
-  una línea por evento de tecla, con lo que se teclea.
-- **El loopback en Tizen**: la política de acceso de las apps web no deja que `<access origin="*">`
-  llegue a `127.0.0.1`; hay que nombrar cada dirección (Vetro hace lo mismo con la suya). `config.xml`
-  declara `ws://` y `http://127.0.0.1:8790`. Además la app prueba la IP de la tele en la red local
-  (que sí cubre el comodín); el Shard escucha en todas las interfaces y corta toda conexión que no
-  venga de la propia tele.
-- **Vetro y las desinstalaciones**: «Keep removed apps removed» (Quick settings → General) quita cada
-  10 minutos las apps que alguna vez se quitaron con Vetro, también si se reinstalan; parece que la
-  app se cuelga y se desinstala. Hay que pulsar «Allow again» o apagar el interruptor.
+```sh
+npm test                        # 36 unit tests
+npm run boot                    # Alpine in Node 24 without JSPI, with the polyfill
+node --experimental-wasm-jspi test/boot-node.mjs --native   # the same with native JSPI, for reference
+npm run test:service            # the service end to end in Node 24
+npm run node18:service          # the same in Node 18 (build/node18/node.exe)
+npm run chrome:service          # the .wgt's app in Chromium 94, attached to the service (CHROME94=path to chrome.exe)
+node test/attach-node.mjs       # attach to a service that is already running
+```
 
-### Ajustes
+`test:service` covers boot, commands, leaving and coming back with the screen intact, resizing, a
+port forward, a restart with the disk intact, and powering off and on again with Enter.
+`test/boot-chromium.mjs --chrome=path/to/chrome.exe` serves the project on `127.0.0.1:8787`, opens a
+page headless and follows its console; `--file --path="build/wgt/index.html?autotest"` tests the
+packaged app. A portable Chromium 94 is in the official snapshots
+(`chromium-browser-snapshots/Win_x64/911498`, 94.0.4606.0). The `node18*` scripts expect a Node 18
+binary at `build/node18/node.exe`.
 
-En la app, Amarillo → «Ajustes de Unkernel…» (también desde la pantalla de error, para bajar la
-memoria si no arranca): memoria (128–512 MiB), JIT, red, tamaño de letra, tamaño del disco (4, 8 o
-16 GiB; solo crece), borrar el disco (se hace al siguiente arranque, con el disco suelto) y la lista
-de puertos redirigidos. Se guardan en el `localStorage` de la app por encima de los valores de
-`settings.json` y se aplican al reiniciar Linux (`tv/settings.mjs`). La red de casa y los puertos
-se configuran en la página del Shard en Vetro.
-- **Disco**: `openDataDisk()` del SDK, en IndexedDB, nacido de la plantilla que trae el kernel; solo
-  guarda los bloques escritos. Lo cambiado en `/` (paquetes, `/home`) sobrevive entre arranques.
-- **Guarda de turnos** (`src/yield-guard.mjs`): con entrada pendiente en la consola, `poll_oneoff`
-  del kernel vuelve al instante y las tareas se despiertan entre sí en microtareas; el bucle de
-  eventos no llega nunca a la E/S del host y un disco asíncrono se queda esperando para siempre
-  (también con JSPI nativo). La guarda devuelve esas respuestas tras una macrotarea si llevan más
-  de 8 ms sin turno. La app además retiene las teclas hasta el «Welcome to Alpine».
-- **JIT** (`src/jit-async.mjs`): Chrome no deja compilar de forma síncrona más de 4 KB en el hilo
-  principal. A esas compilaciones se les da un stub que devuelve el control al intérprete
-  (`jl << 8`: nada ejecutado; `jitcore.enter` fija el bloque antes de la llamada) y el módulo real
-  se compila con `WebAssembly.compile`; al acabar sustituye al stub si ese mismo stub sigue en la
-  ranura de la tabla.
+## Status
 
-Prueba en el PC: `node test/boot-chromium.mjs --chrome=... --file --path="build/wgt/index.html?autotest"`.
+As of 2026-12-03, with unkernel 0.3.0-261130-3ef745b:
 
-## Estado (2026-12-01, unkernel 0.3.0-261130-3ef745b)
-
-| Prueba | Resultado |
+| Test | Result |
 | --- | --- |
-| Tests del polyfill y de la transformación | 9 de 9 |
-| Transformación del kernel | 12,1 → 15,5 MiB en unos 160 s; `memory.size` encontrado en `_start` |
-| Alpine en Node 24 **sin JSPI**, con el polyfill | arranca, ejecuta comandos y se apaga: kernel apagado a 0,489 s (0,453 s con JSPI nativo); 733 suspensiones, 102 fibras, pila guardada máxima 2,6 KB; `MemTotal` 1 MiB menos (el hueco) |
-| Sintaxis del SDK web | ES2022, la entiende Chromium 94 |
-| Alpine en Chromium 94.0.4606.0 sin interfaz, sin `SharedArrayBuffer` | arranca, ejecuta comandos y se apaga: kernel apagado a 1,454 s, comandos hechos a 1,6 s de abrir la página |
-| App de la tele en Chromium 94, por HTTP y desde `file://` | arranca en unos 0,6 s tras compilar, 256 MiB |
-| Red por Wisp (Node y Chromium 94) | DHCP, DNS, `wget http://example.com`, `doas apk update` / `apk add htop` |
-| Shard `unkernel-net` (ES5, validador de Vetro) | 6 tests: bloqueos (también `localhost` por nombre y la IP propia), eco TCP de 4 MiB con control de flujo, UDP, ciclo de vida; Alpine con red a través de él en Node y en Chromium 94 (la `.wgt` tal cual, `127.0.0.1:8790`) |
-| Disco persistente en Chromium 94 | un fichero y `htop` siguen tras apagar y volver a arrancar |
-| JIT en Node con el polyfill | `sha256sum` de 16 MiB: 1,98 → 0,28 s (JSPI nativo con JIT: 0,26 s) |
-| JIT en Chromium 94 con `jit-async` | 2,69 → 0,49 s, ningún fallo de compilación (sin él, fallan todos los de más de 4 KB) |
-| Redirección de puertos | de extremo a extremo en Node (`test/forward-node.mjs`: puerto de la tele → `nc` en Linux, datos en los dos sentidos) y la app en Chromium 94 conectada al control `/fwd` |
-| Teclado propio en Chromium 94 | «echo hola mundo   con espacios» tecleado con eventos sintéticos llega una vez y con espacios |
-| Tests unitarios | 36 (`npm test`) |
-| Alpine en Node 18.18.2 (el motor de servicios de la tele) | arranca y ejecuta comandos en 1,1 s (con `crypto` de `node-compat.mjs`) |
-| Servicio de extremo a extremo (Node 24 y Node 18.18.2) | `test/service-node.mjs`: todo lo de arriba; la `.wgt` tal cual (`service/main.js` con Linux en su hilo) arranca en 2,7 s y atiende la reconexión |
-| SSH montado por el servicio (Node 24, con red) | `node test/service-node.mjs --net`: con OpenSSH en marcha como lo dejó 0.5.0, el guion instala dropbear (1,7 s), para sshd, conserva la clave de servidor ed25519 y el puerto redirigido contesta `SSH-2.0-dropbear_2026.91`; la clave en `authorized_keys`; apagar y encender el SSH en caliente; `POST /exec` como root y rechazado sin `X-Unkernel` |
-| La app en Chromium 94 con el servicio | `npm run chrome:service`: se conecta, ejecuta la prueba y falla si queda más de una conexión (0.4.0 abría una segunda si el servicio tardaba más de 3 s y la salida salía doble; arreglado en 0.4.1, con `test/service-client.test.mjs`) |
-| Alpine en la tele (Tizen 9, armv7) | 0.4.1 como servicio: Linux en su hilo del `wrt-service` (Node 18.18.2, arm), arranque en 2,4 s, disco creado en menos de 1 s, ajustes y la redirección 2500→22 aplicados; openssh instalado a mano y `ssh -p 2500 user@192.168.1.21` con clave entra. Tizen lo registra sin «on-boot» ni «auto-restart» (certificado público). 0.5.0 sin probar en la tele |
+| Unit tests | 36 of 36 (`npm test`) |
+| Kernel transform | 12.1 → 15.5 MiB in about 160 s; `memory.size` found in `_start` |
+| Alpine in Node 24 **without JSPI**, with the polyfill | boots, runs commands and powers off: kernel off at 0.489 s (0.453 s with native JSPI); 733 suspensions, 102 fibers, largest saved stack 2.6 KB; `MemTotal` 1 MiB lower (the Asyncify buffer) |
+| Alpine in headless Chromium 94.0.4606.0, without `SharedArrayBuffer` | boots, runs commands and powers off: kernel off at 1.454 s, commands done 1.6 s after the page opened |
+| The app in Chromium 94, over HTTP and from `file://` | boots in about 0.6 s after compiling, with 256 MiB |
+| Network over Wisp (Node and Chromium 94) | DHCP, DNS, `wget http://example.com`, `doas apk update`, `doas apk add htop` |
+| `unkernel-net` Shard (ES5, Vetro's validator) | blocked addresses (also `localhost` by name and the TV's own address), 4 MiB TCP echo with flow control, UDP, lifecycle; Alpine networked through it in Node and in Chromium 94 |
+| Persistent disk in Chromium 94 | a file and `htop` survive a power-off and a new boot |
+| JIT in Node with the polyfill | `sha256sum` of 16 MiB: 1.98 → 0.28 s (native JSPI with JIT: 0.26 s) |
+| JIT in Chromium 94 with `jit-async` | 2.69 → 0.49 s, no failed compilations (without it, every block over 4 KB fails) |
+| Port forwards | end to end in Node (`test/forward-node.mjs`: TV port → `nc` in Linux, data both ways), and the app in Chromium 94 on the `/fwd` control |
+| Keyboard in Chromium 94 | a line with several spaces, typed as synthetic events, arrives once and with its spaces |
+| Alpine in Node 18.18.2 (the TV's service engine) | boots and runs commands in 1.1 s |
+| The service end to end (Node 24 and Node 18.18.2) | everything above; the packaged `service/main.js`, with Linux in its thread, boots in 2.7 s and handles reconnection |
+| SSH set up by the service (Node 24, with network) | installs dropbear, stops a running OpenSSH and keeps its ed25519 host key; the forwarded port answers `SSH-2.0-dropbear`; the key in `authorized_keys`; SSH on and off while running; `POST /exec` as root, refused without `X-Unkernel` |
+| The app in Chromium 94 with the service | attaches, runs the test, and fails if more than one connection remains (fixed in 0.4.1, `test/service-client.test.mjs`) |
+| **On the TV** (Tizen 9, armv7l) | 0.4.1 as a service: Linux in its thread of `wrt-service` (Node 18.18.2, ARM), boot in 2.4 s, disk created in under 1 s, settings and the 2500 → 22 forward applied, SSH login with a key. Tizen registers the service without `on-boot` or `auto-restart` (public certificate). 0.5.1: dropbear logins in 6 to 8 s, but the automatic SSH setup timed out on a TV just switched on and busy (Linux's terminal server was not up within 30 s), and dropbear was started by hand. 0.5.2 waits up to 3 minutes and tries 3 times. 0.5.2 and 0.6.0 (this version, English interface) not yet tried on the TV |
 
-## Limitaciones actuales
+Not done or not tried:
 
-- Una sola CPU: el parche SMP del paquete (`unkernel.kernel.smp.kwpatch`) se aplica sobre los bytes
-  originales, así que se quita.
-- El JIT es seguro con Asyncify porque el código compilado nunca está en la pila al suspender: los
-  fallos de página vuelven al intérprete y las tareas solo se suspenden desde el planificador.
-- La red necesita Vetro (con root) y el Shard `unkernel-net` encendido. Sin probar todavía en la
-  tele: que una app web de Tizen pueda abrir un WebSocket a `127.0.0.1`.
-- Sin snapshots probados.
-- `checkSupport()` del SDK sigue diciendo que no hay JSPI, porque su módulo de prueba no está
-  transformado. `createKernel()` solo mira que existan `Suspending` y `promising`.
+- One CPU only (see above).
+- Snapshots (save and restore a running machine) not tried.
+- The SDK's `checkSupport()` still reports no JSPI, because its probe module is not transformed.
+  `createKernel()` only checks that `Suspending` and `promising` exist.
 
-## Licencias
+## Security notes
 
-El código de este repositorio es MIT. El kernel de unkernel es GPL-2.0 y su SDK MIT: si se reparte
-el `.wasm` transformado, hay que ofrecer también su código fuente.
+- Linux never reaches the TV itself: loopback and the TV's own addresses are refused, and so is the
+  home network unless you turn it on.
+- The service's port 8791 accepts connections only from the TV itself. `/term` does not check the
+  WebSocket's `Origin` yet (it logs it), so another app on the same TV could open Linux's console.
+- Forwarded ports are open to your whole home network. SSH accepts the keys you built in or added;
+  without them, `user` needs a password, and dropbear refuses empty ones.
+- Nothing here weakens the TV's own security, and nothing should be read as a way to do so.
+
+## Licenses
+
+The code in this repository is MIT. The unkernel kernel is GPL-2.0 and its SDK MIT: if you share
+the transformed `.wasm` (it is inside the `.wgt`), you must also offer its source. The `.wgt` also
+bundles xterm.js (MIT), JetBrains Mono (OFL-1.1) and Alpine Linux, whose packages carry their own
+licenses.

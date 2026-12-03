@@ -66,7 +66,7 @@ test("a slow service: onSlow once, then the same single connection gets through"
 test("giving up closes the connection on its way: nothing arrives afterwards", { skip: typeof WebSocket !== "function" && "no WebSocket in this Node" }, async () => {
 	const srv = await slowServer(400);
 	const { p, got } = client(srv.url, { firstTimeoutMs: 150 });
-	await assert.rejects(p, /no responde/);
+	await assert.rejects(p, /does not answer/);
 	await sleep(700);
 	assert.deepEqual(got, []);
 	srv.close();

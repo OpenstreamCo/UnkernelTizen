@@ -48,7 +48,7 @@ export function connectService({ urls, size, onBytes, onScreen, onState, onLink 
 		firstTimer = setTimeout(() => {
 			if (everConnected) return;
 			stop();
-			reject(new Error(`el servicio de Linux no responde (${urls.join(", ")})`));
+			reject(new Error(`the Linux service does not answer (${urls.join(", ")})`));
 		}, firstTimeoutMs);
 
 		const api = {

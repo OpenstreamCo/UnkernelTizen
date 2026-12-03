@@ -60,11 +60,11 @@ test("a key sent on keydown is not sent again by the input event that follows", 
 
 test("an IME key (keyCode 229) sends once, from the input event", () => {
 	const { sent, stop } = setup();
-	for (const ch of "echo hola mundo") {
+	for (const ch of "echo hello world") {
 		window.dispatchEvent(key("Process", { keyCode: 229 }));
 		window.dispatchEvent(ev("input", { inputType: "insertText", data: ch }));
 	}
-	assert.equal(sent.join(""), "echo hola mundo");
+	assert.equal(sent.join(""), "echo hello world");
 	stop();
 });
 

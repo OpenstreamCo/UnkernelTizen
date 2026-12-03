@@ -45,10 +45,10 @@ export const RESERVED_PORTS = [2222, 8001, 8002, 8098, 8099, 8790, SERVICE_PORT]
 
 /** Why a forward is not acceptable, or null. others: the list it goes into. */
 export function forwardProblem(f, others = []) {
-	if (!f || typeof f !== "object") return "no es una redirección";
-	if (!(Number.isInteger(f.tvPort) && f.tvPort >= 1024 && f.tvPort <= 65535)) return "el puerto de la tele va de 1024 a 65535";
-	if (RESERVED_PORTS.includes(f.tvPort)) return `el puerto ${f.tvPort} de la tele lo usa Vetro o Unkernel`;
-	if (!(Number.isInteger(f.guestPort) && f.guestPort >= 1 && f.guestPort <= 65535)) return "el puerto de Linux va de 1 a 65535";
-	if (others.some((o) => o !== f && o.tvPort === f.tvPort)) return `el puerto ${f.tvPort} de la tele ya está en la lista`;
+	if (!f || typeof f !== "object") return "not a port forward";
+	if (!(Number.isInteger(f.tvPort) && f.tvPort >= 1024 && f.tvPort <= 65535)) return "the TV port must be between 1024 and 65535";
+	if (RESERVED_PORTS.includes(f.tvPort)) return `TV port ${f.tvPort} is used by Vetro or Unkernel`;
+	if (!(Number.isInteger(f.guestPort) && f.guestPort >= 1 && f.guestPort <= 65535)) return "the Linux port must be between 1 and 65535";
+	if (others.some((o) => o !== f && o.tvPort === f.tvPort)) return `TV port ${f.tvPort} is already in the list`;
 	return null;
 }
