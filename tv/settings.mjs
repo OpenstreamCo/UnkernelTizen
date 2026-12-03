@@ -12,41 +12,41 @@ const RESET_FLAG = "unkernel.resetDisk";
 
 export const DEFAULTS = { memoryMiB: 256, jit: true, net: true, fontSize: 26, diskMiB: 4096, debugKeys: false };
 
-const onOff = (v) => (v ? "sí" : "no");
-const FONT = { key: "fontSize", label: "Tamaño de letra", values: [20, 22, 24, 26, 28, 32], show: (v) => `${v} px` };
+const onOff = (v) => (v ? "on" : "off");
+const FONT = { key: "fontSize", label: "Text size", values: [20, 22, 24, 26, 28, 32], show: (v) => `${v} px` };
 // Logs every key event (to the service's log, or the Shard's app.log), the characters too: for finding keyboard faults.
-const DEBUG_KEYS = { key: "debugKeys", label: "Diagnóstico de teclado (registra lo que escribes)", values: [false, true], show: onOff };
-const DISK = (values) => ({ key: "diskMiB", label: "Tamaño del disco (solo crece)", values, show: (v) => `${v / 1024} GiB` });
+const DEBUG_KEYS = { key: "debugKeys", label: "Keyboard diagnostics (logs what you type)", values: [false, true], show: onOff };
+const DISK = (values) => ({ key: "diskMiB", label: "Disk size (it only grows)", values, show: (v) => `${v / 1024} GiB` });
 
 /** Linux inside the app (no service). */
 export const ITEMS = [
-	{ key: "memoryMiB", label: "Memoria de Linux", values: [128, 192, 256, 384, 512], show: (v) => `${v} MiB` },
-	{ key: "jit", label: "JIT (código más rápido)", values: [true, false], show: onOff },
-	{ key: "net", label: "Red", values: [true, false], show: onOff },
+	{ key: "memoryMiB", label: "Linux memory", values: [128, 192, 256, 384, 512], show: (v) => `${v} MiB` },
+	{ key: "jit", label: "JIT (faster code)", values: [true, false], show: onOff },
+	{ key: "net", label: "Network", values: [true, false], show: onOff },
 	FONT,
 	DISK([4096, 8192, 16384]),
 	DEBUG_KEYS,
-	{ action: "resetDisk", label: "Borrar el disco de Linux" },
-	{ action: "apply", label: "Guardar y reiniciar Linux" },
+	{ action: "resetDisk", label: "Erase Linux's disk" },
+	{ action: "apply", label: "Save and restart Linux" },
 ];
 
 /** Linux in the background service. scope: where the value is kept. */
 export const SERVICE_ITEMS = [
-	{ key: "memoryMiB", label: "Memoria de Linux", values: SERVICE_CHOICES.memoryMiB, show: (v) => `${v} MiB`, scope: "service" },
-	{ key: "jit", label: "JIT (código más rápido)", values: [true, false], show: onOff, scope: "service" },
-	{ key: "net", label: "Internet desde Linux", values: [true, false], show: onOff, scope: "service" },
-	{ key: "lan", label: "Red de casa desde Linux", values: [false, true], show: onOff, scope: "service" },
-	{ key: "ssh", label: "Servidor SSH en Linux", values: [true, false], show: onOff, scope: "service" },
+	{ key: "memoryMiB", label: "Linux memory", values: SERVICE_CHOICES.memoryMiB, show: (v) => `${v} MiB`, scope: "service" },
+	{ key: "jit", label: "JIT (faster code)", values: [true, false], show: onOff, scope: "service" },
+	{ key: "net", label: "Internet from Linux", values: [true, false], show: onOff, scope: "service" },
+	{ key: "lan", label: "Home network from Linux", values: [false, true], show: onOff, scope: "service" },
+	{ key: "ssh", label: "SSH server in Linux", values: [true, false], show: onOff, scope: "service" },
 	{ ...DISK(SERVICE_CHOICES.diskMiB), scope: "service" },
 	{ ...FONT, scope: "local" },
 	{ ...DEBUG_KEYS, scope: "local" },
 	{ forwards: true },
 	{ action: "power" },
-	{ action: "resetDisk", label: "Borrar el disco de Linux" },
-	{ action: "apply", label: "Guardar" },
+	{ action: "resetDisk", label: "Erase Linux's disk" },
+	{ action: "apply", label: "Save" },
 ];
 
-/** Ready-made forwards; "otro" asks for the two ports. */
+/** Ready-made forwards; the "Add another port…" row asks for the two ports. */
 export const FORWARD_PRESETS = [
 	{ name: "ssh", tvPort: 2500, guestPort: 22 },
 	{ name: "web", tvPort: 8080, guestPort: 80 },
@@ -105,7 +105,7 @@ export function takeDiskReset() {
 
 const K = { ENTER: 13, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, BACK: 10009, RED: 403, YELLOW: 405 };
 const digitOf = (e) => (e.keyCode >= 48 && e.keyCode <= 57 ? e.keyCode - 48 : e.keyCode >= 96 && e.keyCode <= 105 ? e.keyCode - 96 : /^[0-9]$/.test(e.key || "") ? Number(e.key) : -1);
-const fwdText = (f) => `tele :${f.tvPort} → Linux :${f.guestPort}${f.name ? ` (${f.name})` : ""}`;
+const fwdText = (f) => `TV :${f.tvPort} → Linux :${f.guestPort}${f.name ? ` (${f.name})` : ""}`;
 
 /**
  * The panel. el: its container (with h3, #settings-list, #settings-fwd); items: ITEMS or
@@ -169,7 +169,7 @@ export function createSettingsPanel({ el, items = ITEMS, current, onApply, forwa
 				b.textContent = here ? `◀ ${item.show(draft[item.key])} ▶` : item.show(draft[item.key]);
 			} else if (r.item && r.item.action === "resetDisk") {
 				a.textContent = r.item.label + (draft.resetDisk ? " •" : "");
-				b.textContent = draft.resetDisk ? (editable ? "se borrará al guardar" : "se borrará al reiniciar") : armed === "resetDisk" && here ? "Enter otra vez para confirmar" : "Enter";
+				b.textContent = draft.resetDisk ? (editable ? "erased when you save" : "erased at the next start") : armed === "resetDisk" && here ? "Enter again to confirm" : "Enter";
 				if (armed === "resetDisk" && here) li.classList.add("warn");
 			} else if (r.item && r.item.action === "power") {
 				a.textContent = power().label;
@@ -180,20 +180,20 @@ export function createSettingsPanel({ el, items = ITEMS, current, onApply, forwa
 			} else if (r.fwd !== undefined) {
 				const f = draft.forwards[r.fwd];
 				const live = liveOf(f);
-				const st = !f.on ? "no" : live ? (live.listening ? "sí · escuchando" : live.error ? `sí · ${live.error}` : "sí · …") : "sí";
-				a.textContent = `Puerto ${fwdText(f)}`;
-				b.textContent = armed === `del:${r.fwd}` && here ? "Rojo otra vez para borrar" : here ? `◀ ${st} ▶` : st;
+				const st = !f.on ? "off" : live ? (live.listening ? "on · listening" : live.error ? `on · ${live.error}` : "on · …") : "on";
+				a.textContent = `Port ${fwdText(f)}`;
+				b.textContent = armed === `del:${r.fwd}` && here ? "Red again to remove" : here ? `◀ ${st} ▶` : st;
 				if (armed === `del:${r.fwd}` && here) li.classList.add("warn");
 			} else if (r.preset) {
-				a.textContent = `Añadir puerto ${fwdText(r.preset)}`;
+				a.textContent = `Add port ${fwdText(r.preset)}`;
 				b.textContent = "Enter";
 			} else if (r.custom) {
 				if (edit) {
 					const show = (v, on) => (on ? `[${v || " "}]` : v || "?");
-					a.textContent = `Nuevo: tele :${show(edit.tvPort, edit.field === 0)} → Linux :${show(edit.guestPort, edit.field === 1)}`;
-					b.textContent = "números · ◀▶ · Enter";
+					a.textContent = `New: TV :${show(edit.tvPort, edit.field === 0)} → Linux :${show(edit.guestPort, edit.field === 1)}`;
+					b.textContent = "digits · ◀▶ · Enter";
 				} else {
-					a.textContent = "Añadir otro puerto…";
+					a.textContent = "Add another port…";
 					b.textContent = "Enter";
 				}
 			}
@@ -203,16 +203,16 @@ export function createSettingsPanel({ el, items = ITEMS, current, onApply, forwa
 		const lines = [];
 		if (msg) lines.push(msg);
 		if (editable) {
-			if (h3) h3.textContent = "Notas";
+			if (h3) h3.textContent = "Notes";
 			lines.push(...notes());
-			if (draft.forwards.length) lines.push("Puertos: ◀▶ los enciende o apaga · Rojo dos veces los borra. Desde la red de casa se entra por la IP de la tele.");
+			if (draft.forwards.length) lines.push("Ports: ◀▶ turns one on or off · Red twice removes it. From the home network, connect to the TV's address.");
 		} else {
-			if (h3) h3.textContent = "Puertos de la red de casa a Linux";
+			if (h3) h3.textContent = "Ports from the home network to Linux";
 			const f = forwards();
-			if (f === undefined) lines.push("Necesita la red de la tele (Red: sí y el Shard «Unkernel network» de Vetro).");
-			else if (f === null) lines.push("El Shard «Unkernel network» no responde: enciéndelo en Vetro.");
-			else if (!f.length) lines.push("Ninguno. Se añaden en Vetro → Vetro Shards → Unkernel network, desde el navegador.");
-			else for (const x of f) lines.push(`${fwdText(x)} · ${!x.on ? "apagado" : x.listening ? "escuchando" : x.error || "…"}`);
+			if (f === undefined) lines.push("Needs the TV's network (Network: on, and Vetro's “Unkernel network” Shard).");
+			else if (f === null) lines.push("The “Unkernel network” Shard does not answer: turn it on in Vetro.");
+			else if (!f.length) lines.push("None. Add them in Vetro → Vetro Shards → Unkernel network, from a browser.");
+			else for (const x of f) lines.push(`${fwdText(x)} · ${!x.on ? "off" : x.listening ? "listening" : x.error || "…"}`);
 		}
 		fwd.textContent = lines.join("\n");
 		if (h3) h3.hidden = !lines.length;
@@ -227,11 +227,11 @@ export function createSettingsPanel({ el, items = ITEMS, current, onApply, forwa
 	function addForward(f) {
 		const why = forwardProblem(f, draft.forwards.concat(f));
 		if (why) {
-			msg = `No se puede añadir: ${why}.`;
+			msg = `Cannot add it: ${why}.`;
 			return false;
 		}
 		draft.forwards.push({ name: f.name || "", tvPort: f.tvPort, guestPort: f.guestPort, on: true });
-		msg = `Añadido ${fwdText(f)}. Se aplica al guardar.`;
+		msg = `Added ${fwdText(f)}. It applies when you save.`;
 		return true;
 	}
 
@@ -295,7 +295,7 @@ export function createSettingsPanel({ el, items = ITEMS, current, onApply, forwa
 			} else if (k === K.RED && r.fwd !== undefined) {
 				if (was === `del:${r.fwd}`) {
 					const f = draft.forwards.splice(r.fwd, 1)[0];
-					msg = `Quitado ${fwdText(f)}. Se aplica al guardar.`;
+					msg = `Removed ${fwdText(f)}. It applies when you save.`;
 				} else armed = `del:${r.fwd}`;
 			} else if (k === K.ENTER) {
 				if (r.item && r.item.key) change(r.item, 1);
@@ -303,7 +303,7 @@ export function createSettingsPanel({ el, items = ITEMS, current, onApply, forwa
 				else if (r.preset) addForward(r.preset);
 				else if (r.custom) {
 					edit = { tvPort: "", guestPort: "", field: 0 };
-					msg = "Escribe el puerto de la tele con los números del mando (1024-65535), Enter, y el de Linux.";
+					msg = "Type the TV port with the remote's number keys (1024-65535), Enter, then the Linux port.";
 				} else if (r.item && r.item.action === "resetDisk") {
 					if (draft.resetDisk) draft.resetDisk = false;
 					else if (was === "resetDisk") draft.resetDisk = true;

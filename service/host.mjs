@@ -234,7 +234,7 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 	async function openDisk(sizeMiB) {
 		if (!fs.existsSync(diskPath)) {
 			const tpl = bundledBoot(kernelModule).datadisk;
-			if (!tpl) throw new Error("el kernel no trae plantilla de disco");
+			if (!tpl) throw new Error("the kernel has no data disk template");
 			const t0 = Date.now();
 			const made = await createImage(diskPath, tpl);
 			log(`[disk] created ${diskPath} (${made.blocks} blocks written) in ${Date.now() - t0} ms`);
@@ -278,7 +278,7 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 				S.disk = await openDisk(c.diskMiB);
 			} catch (e) {
 				log(`[disk] ${e.stack || e.message}`);
-				say(`Sin disco de datos (los cambios se pierden al apagar): ${e.message}`);
+				say(`No data disk (changes are lost at power-off): ${e.message}`);
 			}
 			S.net = c.net ? guardedBackend(directBackend(), { allowLan: () => cfg().lan, log }) : null;
 			S.bootConfig = { ...c };
@@ -324,7 +324,7 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 			S.net = null;
 			closeDisk();
 			log(`[linux] boot failed: ${(e && e.stack) || e}`);
-			say(`Linux no ha arrancado: ${S.error}`);
+			say(`Linux did not start: ${S.error}`);
 			broadcastState();
 			queued = null;
 			scheduleRetry();
@@ -339,7 +339,7 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 	 * the kernel: on a busy TV just switched on, more than the SDK's 30 s.
 	 */
 	function exec(script, { user = "root", timeoutMs = 120000, env, connectMs = 30000 } = {}) {
-		if (S.state !== "running" || !S.vm) return Promise.reject(new Error(`Linux no está en marcha (${S.state})`));
+		if (S.state !== "running" || !S.vm) return Promise.reject(new Error(`Linux is not running (${S.state})`));
 		return S.vm.exec("/bin/sh", ["-c", String(script)], { user, env, timeout: Math.min(connectMs, timeoutMs), signal: AbortSignal.timeout(timeoutMs) });
 	}
 
@@ -394,7 +394,7 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 	function scheduleRetry() {
 		crashes++;
 		const s = Math.min(60, 5 * 2 ** Math.min(crashes - 1, 4));
-		say(`Se vuelve a intentar en ${s} s (o pulsa OK).`);
+		say(`Trying again in ${s} s (or press OK).`);
 		clearTimeout(retryTimer);
 		retryTimer = setTimeout(() => {
 			retryTimer = null;
@@ -433,21 +433,21 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 		S.state = "stopped";
 		if (p === "restart" || p === "reset") return boot();
 		if (p === "stop") {
-			say("Linux apagado. Pulsa OK para arrancarlo.");
+			say("Linux is off. Press OK to start it.");
 			return broadcastState();
 		}
 		if (res.kind === "halt" && !res.code) {
-			say("Linux se ha apagado. Pulsa OK para arrancarlo de nuevo.");
+			say("Linux has powered off. Press OK to start it again.");
 			return broadcastState();
 		}
 		if (res.kind === "halt") {
 			// reboot from inside Linux
-			say("Linux se reinicia…");
+			say("Linux is rebooting…");
 			return boot();
 		}
 		S.state = "error";
 		S.error = res.reason || res.kind;
-		say(`Linux se ha parado: ${S.error}`);
+		say(`Linux has stopped: ${S.error}`);
 		broadcastState();
 		scheduleRetry();
 	}
@@ -473,7 +473,7 @@ export function createHost({ pkgDir, dataDir, log = () => {}, version = "" }) {
 		plan = p;
 		S.state = "stopping";
 		broadcastState();
-		say(p === "stop" ? "Apagando Linux…" : p === "reset" ? "Borrando el disco y reiniciando Linux…" : "Reiniciando Linux…");
+		say(p === "stop" ? "Powering Linux off…" : p === "reset" ? "Erasing the disk and restarting Linux…" : "Restarting Linux…");
 		await vm.sync({ timeout: 5000 }).catch(() => false);
 		vm.stop({ code: 0, reason: p });
 	}

@@ -19,7 +19,7 @@ test("settings keep only known keys and acceptable values", () => {
 	assert.deepEqual(c.console, { cols: 90, rows: 30 });
 	const f = cleanConfig({ forwards: [{ tvPort: 2500, guestPort: 22, name: "ssh" }, { tvPort: 2500, guestPort: 80 }, { tvPort: 8098, guestPort: 1 }, { tvPort: 80, guestPort: 80 }] }).forwards;
 	assert.deepEqual(f, [{ name: "ssh", tvPort: 2500, guestPort: 22, on: true }], "duplicates, reserved and low ports are dropped");
-	assert.match(forwardProblem({ tvPort: 8791, guestPort: 22 }), /Vetro o Unkernel/);
+	assert.match(forwardProblem({ tvPort: 8791, guestPort: 22 }), /Vetro or Unkernel/);
 	assert.equal(forwardProblem({ tvPort: 2501, guestPort: 22 }), null);
 });
 

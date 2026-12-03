@@ -130,10 +130,10 @@ test("UDP datagrams both ways", async () => {
 	});
 	// The backend opens the stream asynchronously; resend until the echo comes back.
 	await until(() => {
-		if (!got.length) flow.send(new TextEncoder().encode("hola"));
+		if (!got.length) flow.send(new TextEncoder().encode("hello"));
 		return got.length > 0;
 	});
-	assert.equal(got[0], "re:hola");
+	assert.equal(got[0], "re:hello");
 	flow.close();
 	net.close?.();
 });
@@ -178,12 +178,12 @@ test("port forwarding: a TV port reaches the app, both ways, with half-close", a
 	const got = await new Promise((resolveGot, fail) => {
 		const { connect } = require("node:net");
 		let data = "";
-		const s = connect(tvPort, "127.0.0.1", () => s.end("hola"));
+		const s = connect(tvPort, "127.0.0.1", () => s.end("hello"));
 		s.on("data", (d) => (data += d));
 		s.on("end", () => resolveGot(data));
 		s.on("error", fail);
 	});
-	assert.equal(got, "HOLA");
+	assert.equal(got, "HELLO");
 	assert.deepEqual(opened, [7]);
 	assert.equal(hub.state().stats.accepted, 1);
 	app.close();
@@ -194,10 +194,10 @@ test("the app's log lines arrive on /log", async () => {
 	const { url } = await start({ appLog: (l) => lines.push(l) });
 	const ws = new WebSocket(url + "log");
 	await new Promise((r) => (ws.onopen = r));
-	ws.send("1.23 Compilando el kernel: 4.1 s");
+	ws.send("1.23 Compiling the kernel: 4.1 s");
 	ws.send("x".repeat(10000));
 	await until(() => lines.length === 2);
-	assert.equal(lines[0], "1.23 Compilando el kernel: 4.1 s");
+	assert.equal(lines[0], "1.23 Compiling the kernel: 4.1 s");
 	assert.equal(lines[1].length, 4096, "long lines are cut");
 	ws.close();
 });
