@@ -204,6 +204,14 @@ before 0.4 did ([Linux inside the app](#linux-inside-the-app-no-service)).
 
 ## Build and install
 
+**Ready-made packages**: GitHub Actions (`.github/workflows/main.yml`) builds `Unkernel.wgt` and
+the Vetro Shard on every push and pull request; you can download them from the run's artifacts. A
+version tag (`v0.6.0`, `v0.7.0-beta.1`…) publishes them as a release, with checksums. These
+packages are unsigned and have no SSH keys built in: set a password with `passwd` in Linux, or
+build your own package with your key.
+
+To build it yourself:
+
 ```sh
 npm install --ignore-scripts
 npm test                        # unit tests
@@ -381,7 +389,12 @@ npm run test:service            # the service end to end in Node 24
 npm run node18:service          # the same in Node 18 (build/node18/node.exe)
 npm run chrome:service          # the .wgt's app in Chromium 94, attached to the service (CHROME94=path to chrome.exe)
 node test/attach-node.mjs       # attach to a service that is already running
+npm run shard                   # the Vetro Shard (needs Vetro's checkout in ../vetro, or VETRO_DIR)
+node scripts/release-notes.mjs  # the top of a release's notes
 ```
+
+The workflow runs the unit tests, builds the packages, and runs `test/service-node.mjs` in Node 24
+and in Node 18.18.2, the TV's service engine.
 
 `test:service` covers boot, commands, leaving and coming back with the screen intact, resizing, a
 port forward, a restart with the disk intact, and powering off and on again with Enter.
